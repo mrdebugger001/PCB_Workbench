@@ -1,0 +1,1 @@
+{"meta": {"filename": "excluded.kicad_pro", "version": 3}, "board": {"design_settings": {"meta": {"version": 2}, "drc_exclusions": [["track_dangling|48000000|60000000|f4d1f5b0-51fe-48a7-8000-876879aebe8e|00000000-0000-0000-0000-000000000000", "Synthetic test only"]]}}}

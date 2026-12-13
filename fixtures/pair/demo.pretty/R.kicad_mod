@@ -1,0 +1,3 @@
+(footprint "R" (version 20241229) (generator "pcbnew") (layer "F.Cu") (attr through_hole) (pad "1" thru_hole circle (at -2 0) (size 1.6 1.6) (drill 0.8) (layers "*.Cu" "*.Mask")  (uuid "23bc4c8e-dc9a-5486-86d3-b911bcb2cefa"))
+(pad "2" thru_hole circle (at 2 0) (size 1.6 1.6) (drill 0.8) (layers "*.Cu" "*.Mask")  (uuid "41db4751-1faf-5ce0-b274-29e34f1b6f3e"))
+)

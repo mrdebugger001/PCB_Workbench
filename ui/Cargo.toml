@@ -1,0 +1,17 @@
+[package]
+rust-version.workspace=true
+name="workbench-ui"
+version.workspace=true
+edition.workspace=true
+[[bin]]
+name="pcbworkbench-gui"
+path="src/main.rs"
+[dependencies]
+workbench-core.workspace=true
+serde_json.workspace=true
+tokio.workspace=true
+anyhow.workspace=true
+eframe={version="=0.32.3",default-features=false,features=["accesskit","default_fonts","glow","x11","wayland","persistence"]}
+rfd="0.15"
+resvg={version="=0.45.1",default-features=false,features=["text","system-fonts","raster-images"]}
+notify="8"

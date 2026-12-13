@@ -1,0 +1,39 @@
+{
+  "revision": "489cb60d7ab75b1a5a5fd839f780dd758a5d169489f3424886697a54da76eda7",
+  "deck": "filter.cir",
+  "analysis": {
+    "kind": "op"
+  },
+  "pin_map": {
+    "V1": [
+      "in",
+      "0"
+    ],
+    "R1": [
+      "in",
+      "mid"
+    ],
+    "C1": [
+      "mid",
+      "0"
+    ],
+    "R2": [
+      "mid",
+      "out"
+    ],
+    "C2": [
+      "out",
+      "0"
+    ]
+  },
+  "parameters": {},
+  "observe": [
+    "out"
+  ],
+  "expected_last_v": {
+    "out": [
+      4.999,
+      5.001
+    ]
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "04_CellSense_16",
+  "title": "CellSense 16",
+  "description": "BMS analog input emulator / isolated test channels",
+  "copper": [
+    "F.Cu",
+    "In1.Cu",
+    "In2.Cu",
+    "In3.Cu",
+    "In4.Cu",
+    "B.Cu"
+  ],
+  "channels": 16,
+  "sheets": 5,
+  "components": 160,
+  "nets": 80,
+  "geometry": 289,
+  "first_ref": "TP1",
+  "last_ref": "TP64"
+}

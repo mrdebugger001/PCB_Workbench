@@ -1,0 +1,6 @@
+* Twin RC ideal example
+V1 in 0 5
+R1 in mid 1000
+C1 mid 0 1e-8
+R2 mid out 2200
+C2 out 0 4.7e-9

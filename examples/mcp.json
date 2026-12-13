@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "pcbworkbench": {
+      "command": "D:/pcb ds/PCB_Workbench/dist/PCB-Workbench-0.1.0-windows-x64/pcbworkbench.exe",
+      "args": ["mcp", "--stdio", "--root", "D:/pcb ds/PCB_Workbench/samples", "--out", "D:/pcb ds/PCB_Workbench/.workbench"],
+      "env": {"NGSPICE": "D:/pcb ds/PCB_Workbench/target/engines/Spice64/bin/ngspice_con.exe"}
+    }
+  }
+}

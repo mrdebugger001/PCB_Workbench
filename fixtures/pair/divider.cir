@@ -1,0 +1,4 @@
+* Ideal 1:1 DC divider
+V1 in 0 5
+R1 in out _res
+R2 out 0 _res

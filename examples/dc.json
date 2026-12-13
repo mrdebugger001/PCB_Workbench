@@ -1,0 +1,37 @@
+{
+  "revision": "2b5d4f7bf3f1310b0afa3aa270f240c15943672541d0fe88c6d4ab71524bc83a",
+  "deck": "divider.cir",
+  "analysis": {
+    "kind": "dc",
+    "source": "V1",
+    "start": 0,
+    "stop": 4,
+    "step": 1
+  },
+  "pin_map": {
+    "V1": [
+      "in",
+      "0"
+    ],
+    "R1": [
+      "in",
+      "out"
+    ],
+    "R2": [
+      "out",
+      "0"
+    ]
+  },
+  "parameters": {
+    "_res": 1000
+  },
+  "observe": [
+    "out"
+  ],
+  "expected_last_v": {
+    "out": [
+      1.999,
+      2.001
+    ]
+  }
+}

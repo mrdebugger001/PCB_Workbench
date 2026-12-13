@@ -1,0 +1,33 @@
+{
+  "revision": "2b5d4f7bf3f1310b0afa3aa270f240c15943672541d0fe88c6d4ab71524bc83a",
+  "deck": "rc.cir",
+  "analysis": {
+    "kind": "transient",
+    "step_s": 1e-05,
+    "stop_s": 0.001
+  },
+  "pin_map": {
+    "V1": [
+      "in",
+      "0"
+    ],
+    "R1": [
+      "in",
+      "out"
+    ],
+    "C1": [
+      "out",
+      "0"
+    ]
+  },
+  "parameters": {},
+  "observe": [
+    "out"
+  ],
+  "expected_last_v": {
+    "out": [
+      3.15,
+      3.17
+    ]
+  }
+}

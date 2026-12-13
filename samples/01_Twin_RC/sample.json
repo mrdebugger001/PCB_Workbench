@@ -1,0 +1,16 @@
+{
+  "name": "01_Twin_RC",
+  "title": "Twin RC",
+  "description": "Two-pole low-pass demonstration",
+  "copper": [
+    "F.Cu",
+    "B.Cu"
+  ],
+  "channels": 1,
+  "sheets": 1,
+  "components": 7,
+  "nets": 4,
+  "geometry": 13,
+  "first_ref": "TP1",
+  "last_ref": "TP3"
+}

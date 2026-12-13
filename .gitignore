@@ -1,0 +1,8 @@
+/target
+/dist
+/.workbench
+/bench-data
+*.log
+*.lck
+*.kicad_prl
+__pycache__/

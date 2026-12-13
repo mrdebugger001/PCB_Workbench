@@ -1,0 +1,18 @@
+{
+  "name": "03_Octave_DAC",
+  "title": "Octave DAC",
+  "description": "Eight-bit passive R-2R ladder",
+  "copper": [
+    "F.Cu",
+    "In1.Cu",
+    "In2.Cu",
+    "B.Cu"
+  ],
+  "channels": 1,
+  "sheets": 1,
+  "components": 26,
+  "nets": 17,
+  "geometry": 33,
+  "first_ref": "TP1",
+  "last_ref": "TP10"
+}

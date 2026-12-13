@@ -1,0 +1,551 @@
+{
+  "samples": [
+    {
+      "sample": {
+        "name": "01_Twin_RC",
+        "title": "Twin RC",
+        "description": "Two-pole low-pass demonstration",
+        "copper": [
+          "F.Cu",
+          "B.Cu"
+        ],
+        "channels": 1,
+        "sheets": 1,
+        "components": 7,
+        "nets": 4,
+        "geometry": 13,
+        "first_ref": "TP1",
+        "last_ref": "TP3"
+      },
+      "counts": {
+        "artwork": 0,
+        "board_nets": 5,
+        "components": 7,
+        "footprints": 7,
+        "geometry": 13,
+        "layers": 6,
+        "pads": 11,
+        "pins": 11,
+        "sheets": 1,
+        "texts": 1,
+        "zones": 0
+      },
+      "desktop": {
+        "checks": "Checks passed",
+        "elapsed_ms": 12987,
+        "error": null,
+        "nets": 4,
+        "passed": true,
+        "phase": 7,
+        "revision": "489cb60d7ab75b1a5a5fd839f780dd758a5d169489f3424886697a54da76eda7",
+        "sheet_index": 0,
+        "status": "Checks passed  \u00b7  {\"drc\":\"passed\",\"erc\":\"passed\",\"parity\":\"passed\"}",
+        "tracks": 10,
+        "vias": 2
+      },
+      "checks": {
+        "drc": "passed",
+        "erc": "passed",
+        "parity": "passed"
+      },
+      "export_count": 4,
+      "model_run": {
+        "model": "hf.co/unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF:Q4_K_XL",
+        "revision": "489cb60d7ab75b1a5a5fd839f780dd758a5d169489f3424886697a54da76eda7",
+        "steps": [
+          {
+            "tool": "run_checks",
+            "parameters": {
+              "checks": [
+                "erc",
+                "drc",
+                "parity"
+              ]
+            },
+            "summary": {
+              "drc": "passed",
+              "erc": "passed",
+              "parity": "passed"
+            }
+          },
+          {
+            "tool": "export_artifact",
+            "parameters": {
+              "export": {
+                "kind": "bom"
+              }
+            },
+            "summary": "BOM exported"
+          },
+          {
+            "tool": "trace_net",
+            "parameters": {
+              "net": "/IN1",
+              "page": {
+                "limit": 1
+              }
+            },
+            "summary": {
+              "net": "/IN1",
+              "length_mm": 3.81,
+              "pads": 2,
+              "vias": 0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "sample": {
+        "name": "02_Beacon_8",
+        "title": "Beacon 8",
+        "description": "Independent indicator channels",
+        "copper": [
+          "F.Cu",
+          "In1.Cu",
+          "In2.Cu",
+          "B.Cu"
+        ],
+        "channels": 8,
+        "sheets": 3,
+        "components": 40,
+        "nets": 24,
+        "geometry": 49,
+        "first_ref": "TP1",
+        "last_ref": "TP24"
+      },
+      "counts": {
+        "artwork": 0,
+        "board_nets": 25,
+        "components": 40,
+        "footprints": 40,
+        "geometry": 49,
+        "layers": 8,
+        "pads": 56,
+        "pins": 56,
+        "sheets": 3,
+        "texts": 1,
+        "zones": 0
+      },
+      "desktop": {
+        "checks": "Checks passed",
+        "elapsed_ms": 13013,
+        "error": null,
+        "nets": 24,
+        "passed": true,
+        "phase": 7,
+        "revision": "39907883a6416d5cc2ac611cf6b63651bea5cf6437e757b74c228515dd7280cb",
+        "sheet_index": 2,
+        "status": "Checks passed  \u00b7  {\"drc\":\"passed\",\"erc\":\"passed\",\"parity\":\"passed\"}",
+        "tracks": 40,
+        "vias": 8
+      },
+      "checks": {
+        "drc": "passed",
+        "erc": "passed",
+        "parity": "passed"
+      },
+      "export_count": 4,
+      "model_run": {
+        "model": "hf.co/unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF:Q4_K_XL",
+        "revision": "39907883a6416d5cc2ac611cf6b63651bea5cf6437e757b74c228515dd7280cb",
+        "steps": [
+          {
+            "tool": "run_checks",
+            "parameters": {
+              "checks": [
+                "erc",
+                "drc",
+                "parity"
+              ]
+            },
+            "summary": {
+              "drc": "passed",
+              "erc": "passed",
+              "parity": "passed"
+            }
+          },
+          {
+            "tool": "export_artifact",
+            "parameters": {
+              "export": {
+                "kind": "bom"
+              }
+            },
+            "summary": "BOM exported"
+          },
+          {
+            "tool": "trace_net",
+            "parameters": {
+              "net": "/Bank_01/IN1",
+              "page": {
+                "limit": 1
+              }
+            },
+            "summary": {
+              "net": "/Bank_01/IN1",
+              "length_mm": 3.81,
+              "pads": 2,
+              "vias": 0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "sample": {
+        "name": "03_Octave_DAC",
+        "title": "Octave DAC",
+        "description": "Eight-bit passive R-2R ladder",
+        "copper": [
+          "F.Cu",
+          "In1.Cu",
+          "In2.Cu",
+          "B.Cu"
+        ],
+        "channels": 1,
+        "sheets": 1,
+        "components": 26,
+        "nets": 17,
+        "geometry": 33,
+        "first_ref": "TP1",
+        "last_ref": "TP10"
+      },
+      "counts": {
+        "artwork": 0,
+        "board_nets": 18,
+        "components": 26,
+        "footprints": 26,
+        "geometry": 33,
+        "layers": 8,
+        "pads": 42,
+        "pins": 42,
+        "sheets": 1,
+        "texts": 1,
+        "zones": 0
+      },
+      "desktop": {
+        "checks": "Checks passed",
+        "elapsed_ms": 13438,
+        "error": null,
+        "nets": 17,
+        "passed": true,
+        "phase": 7,
+        "revision": "4ca7d647e212453a09d9c02581068bb2d0880f8d2561800e8572381362fc2cef",
+        "sheet_index": 0,
+        "status": "Checks passed  \u00b7  {\"drc\":\"passed\",\"erc\":\"passed\",\"parity\":\"passed\"}",
+        "tracks": 32,
+        "vias": 0
+      },
+      "checks": {
+        "drc": "passed",
+        "erc": "passed",
+        "parity": "passed"
+      },
+      "export_count": 4,
+      "model_run": {
+        "model": "hf.co/unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF:Q4_K_XL",
+        "revision": "4ca7d647e212453a09d9c02581068bb2d0880f8d2561800e8572381362fc2cef",
+        "steps": [
+          {
+            "tool": "run_checks",
+            "parameters": {
+              "checks": [
+                "erc",
+                "drc",
+                "parity"
+              ]
+            },
+            "summary": {
+              "drc": "passed",
+              "erc": "passed",
+              "parity": "passed"
+            }
+          },
+          {
+            "tool": "export_artifact",
+            "parameters": {
+              "export": {
+                "kind": "bom"
+              }
+            },
+            "summary": "BOM exported"
+          },
+          {
+            "tool": "trace_net",
+            "parameters": {
+              "net": "Net-(R1-Pad1)",
+              "page": {
+                "limit": 1
+              }
+            },
+            "summary": {
+              "net": "Net-(R1-Pad1)",
+              "length_mm": 3.81,
+              "pads": 2,
+              "vias": 0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "sample": {
+        "name": "04_CellSense_16",
+        "title": "CellSense 16",
+        "description": "BMS analog input emulator / isolated test channels",
+        "copper": [
+          "F.Cu",
+          "In1.Cu",
+          "In2.Cu",
+          "In3.Cu",
+          "In4.Cu",
+          "B.Cu"
+        ],
+        "channels": 16,
+        "sheets": 5,
+        "components": 160,
+        "nets": 80,
+        "geometry": 289,
+        "first_ref": "TP1",
+        "last_ref": "TP64"
+      },
+      "counts": {
+        "artwork": 0,
+        "board_nets": 81,
+        "components": 160,
+        "footprints": 160,
+        "geometry": 289,
+        "layers": 10,
+        "pads": 256,
+        "pins": 256,
+        "sheets": 5,
+        "texts": 1,
+        "zones": 0
+      },
+      "desktop": {
+        "checks": "Checks passed",
+        "elapsed_ms": 13784,
+        "error": null,
+        "nets": 80,
+        "passed": true,
+        "phase": 7,
+        "revision": "32faada62b4e2ce5b24d97a4c816eeb2833fcd615ff285197d0db5d94a5e3761",
+        "sheet_index": 4,
+        "status": "Checks passed  \u00b7  {\"drc\":\"passed\",\"erc\":\"passed\",\"parity\":\"passed\"}",
+        "tracks": 240,
+        "vias": 48
+      },
+      "checks": {
+        "drc": "passed",
+        "erc": "passed",
+        "parity": "passed"
+      },
+      "export_count": 4,
+      "model_run": {
+        "model": "hf.co/unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF:Q4_K_XL",
+        "revision": "32faada62b4e2ce5b24d97a4c816eeb2833fcd615ff285197d0db5d94a5e3761",
+        "steps": [
+          {
+            "tool": "run_checks",
+            "parameters": {
+              "checks": [
+                "erc",
+                "drc",
+                "parity"
+              ]
+            },
+            "summary": {
+              "drc": "passed",
+              "erc": "passed",
+              "parity": "passed"
+            }
+          },
+          {
+            "tool": "export_artifact",
+            "parameters": {
+              "export": {
+                "kind": "bom"
+              }
+            },
+            "summary": "BOM exported"
+          },
+          {
+            "tool": "trace_net",
+            "parameters": {
+              "net": "/Bank_01/IN1",
+              "page": {
+                "limit": 1
+              }
+            },
+            "summary": {
+              "net": "/Bank_01/IN1",
+              "length_mm": 3.81,
+              "pads": 2,
+              "vias": 0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "sample": {
+        "name": "05_Atlas_64",
+        "title": "Atlas 64",
+        "description": "Parallel passive signal conditioning / 64 channels",
+        "copper": [
+          "F.Cu",
+          "In1.Cu",
+          "In2.Cu",
+          "In3.Cu",
+          "In4.Cu",
+          "In5.Cu",
+          "In6.Cu",
+          "B.Cu"
+        ],
+        "channels": 64,
+        "sheets": 17,
+        "components": 768,
+        "nets": 384,
+        "geometry": 1537,
+        "first_ref": "TP1",
+        "last_ref": "TP256"
+      },
+      "counts": {
+        "artwork": 0,
+        "board_nets": 385,
+        "components": 768,
+        "footprints": 768,
+        "geometry": 1537,
+        "layers": 12,
+        "pads": 1280,
+        "pins": 1280,
+        "sheets": 17,
+        "texts": 1,
+        "zones": 0
+      },
+      "desktop": {
+        "checks": "Checks passed",
+        "elapsed_ms": 16035,
+        "error": null,
+        "nets": 384,
+        "passed": true,
+        "phase": 7,
+        "revision": "22b182dc53432142ca4c7d15f6a339dffd485fe6e7d6dd6a424dd3ca6151b629",
+        "sheet_index": 16,
+        "status": "Checks passed  \u00b7  {\"drc\":\"passed\",\"erc\":\"passed\",\"parity\":\"passed\"}",
+        "tracks": 1280,
+        "vias": 256
+      },
+      "checks": {
+        "drc": "passed",
+        "erc": "passed",
+        "parity": "passed"
+      },
+      "export_count": 4,
+      "model_run": {
+        "model": "hf.co/unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF:Q4_K_XL",
+        "revision": "22b182dc53432142ca4c7d15f6a339dffd485fe6e7d6dd6a424dd3ca6151b629",
+        "steps": [
+          {
+            "tool": "run_checks",
+            "parameters": {
+              "checks": [
+                "erc",
+                "drc",
+                "parity"
+              ]
+            },
+            "summary": {
+              "drc": "passed",
+              "erc": "passed",
+              "parity": "passed"
+            }
+          },
+          {
+            "tool": "export_artifact",
+            "parameters": {
+              "export": {
+                "kind": "bom"
+              }
+            },
+            "summary": "BOM exported"
+          },
+          {
+            "tool": "trace_net",
+            "parameters": {
+              "net": "/Bank_01/IN1",
+              "page": {
+                "limit": 1
+              }
+            },
+            "summary": {
+              "net": "/Bank_01/IN1",
+              "length_mm": 3.81,
+              "pads": 2,
+              "vias": 0
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "platform": "Windows 11 x64",
+  "kicad": "10.0.8",
+  "ngspice": "47",
+  "benchmarks": {
+    "empty": {
+      "error": false,
+      "first_readback_ms": 324,
+      "preview_ready_ms": 327,
+      "status": "Ready",
+      "gui_peak_mib": 98.91,
+      "children_peak_mib": 0.0,
+      "tree_peak_mib": 98.91,
+      "idle_mib": 104.3,
+      "idle_cpu_one_core": 0.0
+    },
+    "warm": {
+      "error": false,
+      "first_readback_ms": 323,
+      "preview_ready_ms": 340,
+      "status": "Ready",
+      "gui_peak_mib": 98.98,
+      "children_peak_mib": 0.0,
+      "tree_peak_mib": 98.98,
+      "idle_mib": 107.93,
+      "idle_cpu_one_core": 1.6
+    },
+    "medium": {
+      "error": false,
+      "first_readback_ms": 323,
+      "preview_ready_ms": 2557,
+      "status": "Saved design  \u00b7  Drag to pan, scroll to zoom",
+      "pan_p95_ms": 8.023,
+      "gui_peak_mib": 163.42,
+      "children_peak_mib": 183.79,
+      "tree_peak_mib": 322.99,
+      "idle_mib": 161.04,
+      "idle_cpu_one_core": 0.0
+    },
+    "pair": {
+      "error": false,
+      "first_readback_ms": 403,
+      "preview_ready_ms": 2427,
+      "status": "Saved design  \u00b7  Drag to pan, scroll to zoom",
+      "pan_p95_ms": 7.104,
+      "gui_peak_mib": 123.3,
+      "children_peak_mib": 155.58,
+      "tree_peak_mib": 265.54,
+      "idle_mib": 125.9,
+      "idle_cpu_one_core": 0.0
+    },
+    "mcp": {
+      "idle_mib": 8.99,
+      "metadata_p95_ms": 6.804,
+      "metadata_first_ms": 116.98,
+      "report_p95_ms": 0.86,
+      "report_first_ms": 1.147
+    }
+  }
+}

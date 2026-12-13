@@ -1,0 +1,22 @@
+{
+  "name": "05_Atlas_64",
+  "title": "Atlas 64",
+  "description": "Parallel passive signal conditioning / 64 channels",
+  "copper": [
+    "F.Cu",
+    "In1.Cu",
+    "In2.Cu",
+    "In3.Cu",
+    "In4.Cu",
+    "In5.Cu",
+    "In6.Cu",
+    "B.Cu"
+  ],
+  "channels": 64,
+  "sheets": 17,
+  "components": 768,
+  "nets": 384,
+  "geometry": 1537,
+  "first_ref": "TP1",
+  "last_ref": "TP256"
+}
