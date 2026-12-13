@@ -6,3 +6,10 @@
 *.lck
 *.kicad_prl
 __pycache__/
+.venv/
+node_modules/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
