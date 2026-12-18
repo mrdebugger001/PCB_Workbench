@@ -19,3 +19,4 @@ clap={version="4.5",features=["derive"]}
 rmcp={version="=1.7.0",features=["transport-io"]}
 walkdir="2"
 dunce="1"
+workbench-runtime.workspace=true

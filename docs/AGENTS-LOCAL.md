@@ -11,13 +11,14 @@ The server negotiates tools with an MCP client. Use `tools/list` to read actual 
 | Tools | Typical usage |
 |---|---|
 | `capabilities`, `open_project` | Discover installed engines and limits. Open a path under the root and keep the exact revision. |
-| `query_project`, `get_item` | Query components, pins, sheets, footprints, pads, geometry, layers, artwork, zones, texts, board_nets or nets. Use exact IDs. |
+| `query_project`, `get_item` | Query components, pins, sheets, footprints, pads, expected_pads, geometry, layers, artwork, zones, texts, board_nets or nets. Use exact IDs. |
 | `trace_net`, `measure` | Use an assigned board net name or a pair of native board item IDs. Measurements use object anchors. |
 | `run_checks`, `export_artifact`, `simulate` | Submit revision-bound work. Only run supported simulation specifications. |
-| `review_candidate` | Supply a revision and typed additions in nm. The new project gets its own revision and checks. |
+| `repair_open` | Supply path, revision, net and optional profile. Inspect the [D01 verification evidence](REPAIRS.md) or the reason routing was blocked. |
+| `review_candidate` | Supply a plan with revision and typed additions in nm. The optional top-level `profile` defaults to `project`. Use `strict` for the same strict policy on the saved source and candidate. |
 | `get_job`, `cancel_job`, `get_report` | Poll a queued job until terminal, request cancellation or page through persisted evidence. |
 
-Use `page` with `offset`, `limit` (1–200), `filter` or `fields`. Start at offset 0 and follow `next_offset` until null. A tripped revision check means reopen and regenerate the proposal. Do not retry the same proposal with a replacement revision blindly. A job may complete with violations. Require current freshness, completed execution and passing assessment for the intended checks, then inspect limitations. MCP job IDs are session-local. Keep report paths for later use.
+Use `page` with `offset`, `limit` (1–200), `filter` or `fields`. Start at offset 0 and follow `next_offset` until null. A tripped revision check means reopen and regenerate the proposal. Do not retry the same proposal with a replacement revision blindly. A job may complete with violations. Require current freshness, completed execution and passing assessment for the intended checks, then inspect limitations. Job IDs survive restarts with the same output directory and a project root that includes the source. Keep the cache and report files for integrity checks. See [job recovery](AGENT.md#scheduler-behavior).
 
 ## CLI examples
 
@@ -36,16 +37,25 @@ $rev = (& $exe inspect $project --json | ConvertFrom-Json).revision
 & $exe schema --json
 ```
 
-Use `--job-id` on CLI check, export or simulate to track it with `get-job` and `cancel-job` from another process using the same `--out` directory. Use `report <report.json>` to recompute freshness. Batch accepts a directory or JSON array of objects with `path` resolved relative to the manifest and optional provenance fields. `--no-cache` bypasses batch reuse.
+Use `--job-id` on CLI check, diagnose, repair-open, review-candidate, export or simulate to track it with `get-job` and `cancel-job` from another process using the same `--out` directory. Use `report <report.json>` to recompute freshness. Batch accepts a directory or JSON array of objects with `path` resolved relative to the manifest and optional provenance fields. `--no-cache` bypasses batch reuse.
 
 ## Example plan and simulation
 
-`examples/twin-label.json` is a real plan tied to the shipped Twin RC revision. `examples/twin-op.json` describes an idealized operating-point simulation. In the portable folder use the following commands.
+The two Twin RC templates use a reserved sample identifier. Workbench checks the indexed fixture against a pinned digest before generating an exact revision. The operating-point template also checks the deck and binds the four passive values by component ID. Use `twin-examples` to write ordinary, editable JSON plans to a fresh output directory. Its reply includes `data.plan` and `data.spec`. Regenerate these after relocating the sample because the component IDs are path-specific. Any change to the indexed fixture or the template requires a new explicit plan.
+
+The templates also work directly from the portable folder.
 
 ```powershell
-.\pcbworkbench.exe review-candidate .\samples\01_Twin_RC --plan .\examples\twin-label.json --json
+.\pcbworkbench.exe twin-examples .\samples\01_Twin_RC --json
+$r = .\pcbworkbench.exe review-candidate .\samples\01_Twin_RC --plan .\examples\twin-label.json --profile project --json | ConvertFrom-Json
+$r.data.comparison
+.\pcbworkbench.exe compare-reports $r.data.baseline_report $r.data.report --json
 .\pcbworkbench.exe simulate .\samples\01_Twin_RC --spec .\examples\twin-op.json --json
 ```
+
+Candidate output includes `changes.json`, `manifest.json`, `candidate/`, `baseline/report.json` and `checks/report.json`. Check `data.comparison.comparable` and `reasons` separately from the candidate assessment. A resolved finding indicates a change in the report. Only `repair_open` can set `verified_fix` for a specific straight connection after independent verification. Use `--profile strict` to require full coverage. On Twin RC, ignored checks block strict clearance.
+
+Comparison uses a host record in `runs-v1` under the Workbench cache. Keep this directory private and separate from projects and exported reports. The same host record, original canonical paths, project revisions, manifest, change set and raw artifacts must be available when reopening a comparison. Older checks without a record remain readable as historical evidence. For MCP, keep the source inside the configured project root and both reports inside the output root. Only the authenticated candidate can be read through its report outside the project root.
 
 The simulation adapter requires a declarative text deck with literal two-terminal R, C, V or I elements, SI numbers or named parameters, explicit pin mapping and observed nodes. The adapter generates its own analysis commands. Imported control directives and command substitution are rejected. The source circuit deck and asserted values must be supplied. A simulation verifies that model only. Examples for DC, AC and transient studies are bound to `fixtures/pair`.
 

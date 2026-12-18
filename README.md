@@ -12,13 +12,19 @@ Extract the entire portable archive. Run `pcbworkbench-gui.exe`. In a source che
 4. **Export** SVG, BOM, netlist, Gerber or drill data to a chosen folder. Each run writes a new subfolder. Use **Checked manufacturing package** to require the implemented checks and use the prepared board. Individual exports do not imply a check pass. Review the evidence, exclusions, limitations and artifacts before relying on output.
 5. **Connect a local agent** with **Tools → Copy MCP server configuration** after opening the intended project. Paste it into your local client's MCP configuration. See [the local agent guide](docs/AGENTS-LOCAL.md) for the standalone server, JSON and sample clients.
 
+## Ask the desktop Agent
+
+Open **Twin RC**, press **Ctrl+J** and try **Trace /OUT1** or **Check this board**. Click an evidence link to inspect a pad, track or KiCad report. **Build** checks staged additions on a separate copy. Choose the local Fedora adapter, an installed Ollama model or **Guided · no AI**. See [the desktop Agent guide](docs/AGENT.md) for setup, scope and reproducible tests.
+
+For a reported open, follow the terminal links in **Problems**. On an eligible board, try **Build** with “Repair /OUT1 on a copy and check it”. Compare **Source** and **Changes** in Layout. See [diagnosis and copy-only repairs](docs/REPAIRS.md) for the supported geometry and strict coverage limits.
+
 ## Work on a copy
 
 Press M and click two points to measure. Snap targets visible copper anchors and the selected grid. Set Zero to change the displayed coordinate origin. The status strip shows distances in mm or mil. Grid, track and via settings are in mm. Selecting a net reports the sum of straight track lengths by assignment. Use DRC to check connections.
 
 Select a copper layer and net, press X, and click a start and successive endpoints for straight segments. V places a through via. Place also supports text, lines and rectangles on supported drawing layers. Escape or right-click ends the current tool. Ctrl+Z and Ctrl+Y undo and redo staged additions. Cyan additions remain in memory until exported. Use **Edit → Copy staged changes as JSON** to preserve a plan before closing.
 
-**Check copy** or **File → Save and check candidate** creates a new directory with `changes.json`, a candidate project and a KiCad report. Results refer to that candidate revision. Review the report even when the tool executed successfully. **Open candidate** switches to that project after discarding the in-memory preview. Your source files stay unchanged. Ordinary checks and exports always use the currently open saved project, excluding staged changes.
+**Check copy** or **File → Save and check candidate** creates a separate project and checks both saved and proposed revisions. The status shows finding counts when the reports are comparable. Expand the logs to inspect coverage and any comparison blockers. **Inspect → Strict checks, review and checked export** requests zone refill and all track errors and withholds clearance for ignored checks or exclusions. The default uses project rules. See the [candidate review walkthrough](docs/AGENTS-LOCAL.md#example-plan-and-simulation). Review the report even when the tool executed successfully. **Open candidate** switches to that project after discarding the in-memory preview. Your source files stay unchanged. Ordinary checks and exports always use the currently open saved project, excluding staged changes.
 
 This is an explicit copy workflow. Existing objects cannot be dragged, deleted, rerouted or edited in place. For footprint placement, full interactive routing, symbol editing, 3D and live design work, use **Open in KiCad**. KiCad is a separate application. The interactive Layout approximates graphics, lettering and pad shapes and shows zone boundaries. Inspect the KiCad plot or editor for actual plotted copper and detailed artwork.
 
@@ -49,3 +55,7 @@ python scripts/package.py
 ```
 
 A portable archive includes the two binaries, samples, fixtures, examples, documentation and notices. The source workspace includes build scripts and tests. See [architecture](docs/ARCHITECTURE.md), [validation](docs/VALIDATION.md) and [third-party notices](THIRD_PARTY_NOTICES.md).
+
+## Diagnostic MCP tools
+
+The server also provides diagnose, explain_issue and compare_reports. Run diagnose with profile strict for refilled zones, all track errors and visible ignored-rule coverage. See [implementation status](docs/IMPLEMENTATION_STATUS.md) for commands, simulation value bindings, measurements and remaining roadmap work.

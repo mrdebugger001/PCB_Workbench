@@ -260,8 +260,16 @@ impl Engine {
     }
     pub async fn detect() -> Result<Self> {
         let path = locate(false).context("missing_engine: install KiCad 10.x or set KICAD_CLI")?;
-        let id = hash(format!("v4|{}|{}", path.display(), hash_file(&path)?));
+        let id = hash(format!("v5|{}|{}", path.display(), hash_file(&path)?));
         let cache = cache_dir().join(format!("probe-{id}.json"));
+        // The content identity invalidates the probe after an executable change.
+        if let Ok(bytes) = fs::read(&cache)
+            && let Ok(e) = serde_json::from_slice::<Self>(&bytes)
+            && e.identity == id
+            && e.path == path
+        {
+            return Ok(e);
+        }
         let temp = tempfile::tempdir()?;
         let run = |args| async {
             process(
@@ -300,6 +308,10 @@ impl Engine {
                 && flags.iter().all(|flag| help.contains(flag));
             supported.insert(key.into(), valid);
             if key == "drc" {
+                supported.insert(
+                    "strict".into(),
+                    valid && help.contains("--all-track-errors") && help.contains("--refill-zones"),
+                );
                 supported.insert(
                     "parity".into(),
                     valid && help.contains("--schematic-parity"),

@@ -3,6 +3,7 @@ use sexp::Node;
 
 #[derive(Debug)]
 pub struct Project {
+    pub(crate) graph: graph::Graph,
     pub source: PathBuf,
     pub root: PathBuf,
     pub id: String,
@@ -68,6 +69,10 @@ fn properties(n: &Node) -> BTreeMap<String, String> {
         .map(|p| (p.at(1).into(), p.at(2).into()))
         .collect()
 }
+fn locked(n: &Node) -> bool {
+    n.get("locked").is_some_and(|v| v.at(1) != "no")
+        || n.list().iter().skip(1).any(|v| v.atom() == "locked")
+}
 fn angle(n: &Node) -> Result<f64> {
     let s = n.get("at").map_or("", |a| a.at(3));
     let a = if s.is_empty() { 0. } else { s.parse::<f64>()? };
@@ -105,6 +110,7 @@ impl Project {
         let root = source.parent().unwrap().to_owned();
         let id = hash(source.with_extension("").to_string_lossy().as_bytes());
         let mut p = Self {
+            graph: Default::default(),
             source: source.clone(),
             root,
             id,
@@ -132,6 +138,7 @@ impl Project {
             "footprints",
             "pads",
             "board_nets",
+            "expected_pads",
         ] {
             p.rows.insert(kind.into(), vec![]);
         }
@@ -183,6 +190,11 @@ impl Project {
             "missing_dependency: project has neither root schematic nor board"
         );
         p.dependencies()?;
+        p.graph = graph::Graph::build(&p);
+        p.index_expected_pads();
+        if !p.rows["expected_pads"].is_empty() {
+            p.graph = graph::Graph::build(&p);
+        }
         p.revision = hash(serde_json::to_vec(&(&p.files, &p.external, &p.missing))?);
         ensure!(
             p.fresh(),
@@ -334,7 +346,7 @@ impl Project {
             if let Some(fp) = props.get("Footprint").filter(|x| !x.is_empty()) {
                 self.requests.insert(("fp".into(), fp.clone()));
             }
-            self.add("components",json!({"id":id,"sheet":path,"document":rel,"uuid":uuid,"reference":reference,"value":props.get("Value"),"footprint":props.get("Footprint"),"lib_id":lib,"properties":props,"position_nm":loc,"angle_deg":rot,"mirror":mirror}));
+            self.add("components",json!({"id":id,"sheet":path,"document":rel,"uuid":uuid,"reference":reference,"value":props.get("Value"),"footprint":props.get("Footprint"),"lib_id":lib,"properties":props,"position_nm":loc,"angle_deg":rot,"mirror":mirror,"unit":item.val("unit")}));
             let def = n
                 .get("lib_symbols")
                 .and_then(|l| l.all("symbol").find(|s| s.at(1) == lib));
@@ -369,7 +381,7 @@ impl Project {
             }
             for pin in item.all("pin") {
                 let meta = pins.get(pin.at(1));
-                self.add("pins",json!({"id":format!("{id}/{}",pin.val("uuid")),"parent":id,"reference":reference,"pin":pin.at(1),"uuid":pin.val("uuid"),"sheet":path,"document":rel,"position_nm":meta.map(|m|m.1),"name":meta.map(|m|m.0)}));
+                self.add("pins",json!({"id":format!("{id}/{}",pin.val("uuid")),"parent":id,"unit":unit,"reference":reference,"pin":pin.at(1),"uuid":pin.val("uuid"),"sheet":path,"document":rel,"position_nm":meta.map(|m|m.1),"name":meta.map(|m|m.0)}));
             }
             ensure!(
                 self.rows["pins"].len() + self.rows["components"].len() < 300000,
@@ -468,7 +480,7 @@ impl Project {
             let a = angle(item)?;
             let layer = item.val("layer");
             self.requests.insert(("fp".into(), item.at(1).into()));
-            self.add("footprints",json!({"id":id,"uuid":item.val("uuid"),"document":rel,"reference":reference,"value":props.get("Value"),"properties":props,"path":item.val("path"),"layer":layer,"footprint":item.at(1),"position_nm":loc,"angle_deg":a,"mirrored":layer.starts_with("B.")}));
+            self.add("footprints",json!({"id":id,"uuid":item.val("uuid"),"document":rel,"reference":reference,"value":props.get("Value"),"properties":props,"path":item.val("path"),"layer":layer,"footprint":item.at(1),"position_nm":loc,"angle_deg":a,"mirrored":layer.starts_with("B."),"locked":locked(item),"net_tie":item.get("net_tie_pad_groups").is_some()}));
             if let Some(o) = loc {
                 for g in item.list().iter().filter(|v| {
                     matches!(
@@ -530,10 +542,14 @@ impl Project {
             }
             for pad in item.all("pad") {
                 let pos = loc.zip(pad.point("at")?).map(|(o, p)| place(o, p, a));
-                let net = pad
-                    .get("net")
-                    .map(|n| if n.at(2).is_empty() { n.at(1) } else { n.at(2) });
-                self.add("pads",json!({"id":format!("{id}/{}",pad.val("uuid")),"uuid":pad.val("uuid"),"reference":reference,"pin":pad.at(1),"shape":pad.at(3),"layers":layers(pad),"drill_nm":drill(pad)?,"layer":layer,"document":rel,"position_nm":pos,"angle_deg":angle(pad)?,"size_nm":pad.point("size")?,"board_net":net}));
+                let net = pad.get("net").map(|n| {
+                    if n.at(2).is_empty() {
+                        codes.get(n.at(1)).copied().unwrap_or(n.at(1))
+                    } else {
+                        n.at(2)
+                    }
+                });
+                self.add("pads",json!({"id":format!("{id}/{}",pad.val("uuid")),"uuid":pad.val("uuid"),"parent":id,"mount":pad.at(2),"locked":locked(pad),"reference":reference,"pin":pad.at(1),"shape":pad.at(3),"layers":layers(pad),"drill_nm":drill(pad)?,"layer":layer,"document":rel,"position_nm":pos,"angle_deg":angle(pad)?,"size_nm":pad.point("size")?,"board_net":net}));
             }
         }
         for g in n.list() {
@@ -575,7 +591,7 @@ impl Project {
                 start[0].max(end[0]) + r,
                 start[1].max(end[1]) + r,
             ];
-            self.add("geometry",json!({"id":format!("{}:pcb/{}",self.id,g.val("uuid")),"uuid":g.val("uuid"),"document":rel,"type":ty,"layer":g.val("layer"),"layers":layers(g),"width_nm":if width.is_empty(){0}else{sexp::nm(width)?},"drill_nm":drill(g)?,"board_net":net_name(g),"start_nm":start,"end_nm":end,"bounds_nm":bbox}));
+            self.add("geometry",json!({"id":format!("{}:pcb/{}",self.id,g.val("uuid")),"uuid":g.val("uuid"),"document":rel,"type":ty,"layer":g.val("layer"),"layers":layers(g),"width_nm":if width.is_empty(){0}else{sexp::nm(width)?},"drill_nm":drill(g)?,"board_net":net_name(g),"start_nm":start,"end_nm":end,"bounds_nm":bbox,"locked":locked(g)}));
         }
         Ok(())
     }
@@ -722,13 +738,6 @@ impl Project {
         let _ = trim_cache(false);
         Ok(temp)
     }
-    pub fn item(&self, id: &str) -> Result<&Value> {
-        self.rows
-            .values()
-            .flatten()
-            .find(|v| v["id"] == id)
-            .context("item_not_found: use query to list IDs")
-    }
     pub fn query(&self, kind: &str, page: &Page) -> Result<Value> {
         let rows = self
             .rows
@@ -737,6 +746,80 @@ impl Project {
         Ok(page.select(rows.iter()))
     }
 }
+// Only use the exact project table and already indexed, revision-bound library.
+// A projected site is a navigation hint, never conductive geometry.
+impl Project {
+    fn index_expected_pads(&mut self) {
+        let table = Path::new("fp-lib-table");
+        if !self.files.contains_key(table) {
+            return;
+        }
+        let Ok(t) = file_node(&self.root.join(table)) else {
+            return;
+        };
+        let mut parts = BTreeMap::new();
+        let mut sites = Vec::new();
+        for pin in &self.rows["pins"] {
+            let (Some(r), Some(n)) = (pin["reference"].as_str(), pin["pin"].as_str()) else {
+                continue;
+            };
+            if n.is_empty()
+                || self.terminal_rows(r, n, "pins").len() != 1
+                || !self.terminal_rows(r, n, "pads").is_empty()
+            {
+                continue;
+            }
+            let Some(fp) = self.footprint_for_pin(pin) else {
+                continue;
+            };
+            if fp["layer"] != "F.Cu" || fp["net_tie"] == true {
+                continue;
+            }
+            let Some((lib, name)) = fp["footprint"].as_str().and_then(|s| s.split_once(':')) else {
+                continue;
+            };
+            let mut entries = t
+                .all("lib")
+                .filter(|l| l.val("name") == lib && l.val("type") == "KiCad");
+            let Some(entry) = entries.next() else {
+                continue;
+            };
+            if entries.next().is_some() {
+                continue;
+            }
+            let uri = entry.val("uri");
+            let rel = Path::new(uri.strip_prefix("${KIPRJMOD}/").unwrap_or(uri))
+                .join(format!("{name}.kicad_mod"));
+            if !self.files.contains_key(&rel) {
+                continue;
+            }
+            let part = parts
+                .entry(rel.clone())
+                .or_insert_with(|| file_node(&self.root.join(&rel)).ok());
+            let Some(part) = part else { continue };
+            if part.name() != "footprint" || part.at(1) != name {
+                continue;
+            }
+            let mut pads = part
+                .all("pad")
+                .filter(|p| p.at(1) == n && p.at(2) != "np_thru_hole");
+            let Some(pad) = pads.next() else { continue };
+            if pads.next().is_some() {
+                continue;
+            }
+            let (Some(origin), Ok(Some(local)), Some(angle)) =
+                (coordinates(fp), pad.point("at"), fp["angle_deg"].as_f64())
+            else {
+                continue;
+            };
+            sites.push(json!({"id":format!("expected:{}",pin["id"].as_str().unwrap()),"type":"expected_pad",
+                "reference":r,"pin":n,"pin_id":pin["id"],"parent":fp["id"],"document":self.pcb,
+                "library":rel,"library_hash":self.files[&rel],"position_nm":place(origin,local,angle)}));
+        }
+        self.rows.insert("expected_pads".into(), sites);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

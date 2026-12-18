@@ -155,6 +155,7 @@ impl App {
                     8 => {
                         self.open_layout();
                         self.layout.panel = 2;
+                        self.chat.open = false;
                         self.right = true
                     }
                     9 => self.review_copy(),
@@ -241,7 +242,9 @@ impl App {
                     if action(ui,"Bookmark viewport",native){self.layout.saved=Some((self.layout.center,self.layout.zoom))}
                     if action(ui,"Recall viewport",native&&self.layout.saved.is_some())&&let Some((c,z))=self.layout.saved{self.layout.center=c;self.layout.zoom=z;self.layout.fit=false}
                     ui.separator();
-                    ui.checkbox(&mut self.left,"Navigator / Properties");ui.checkbox(&mut self.right,"Inspector / Appearance");ui.checkbox(&mut self.bottom,"Problems and logs");
+                    ui.checkbox(&mut self.left,"Navigator / Properties");let mut inspector=self.right && !self.chat.open;
+                    if ui.checkbox(&mut inspector,"Inspector / Appearance").changed(){self.chat.open=false;self.right=inspector;}
+                    ui.checkbox(&mut self.chat.open,"Agent    Ctrl+J");ui.checkbox(&mut self.bottom,"Problems and logs");
                 });
                 ui.menu_button("Place",|ui|{
                     for (t,name) in [(Tool::Text,"Label"),(Tool::Line,"Graphic line"),(Tool::Box,"Rectangle"),(Tool::Via,"Through via   V"),(Tool::Origin,"Local origin")]{if action(ui,name,board){self.tool(t)}}
@@ -250,13 +253,15 @@ impl App {
                 ui.menu_button("Route",|ui|{
                     if action(ui,"Straight tracks    X",board){self.tool(Tool::Track)}
                     if action(ui,"Through via    V",board){self.tool(Tool::Via)}
-                    if action(ui,"Choose net…",board){self.open_layout();self.layout.panel=2;self.right=true;}
+                    if action(ui,"Choose net…",board){self.open_layout();self.layout.panel=2;self.chat.open=false;self.right=true;}
                     if action(ui,"Finish chain    Esc",native){self.tool(Tool::Select)}
                     if action(ui,"Review staged routes…",ready&&!self.layout.additions.is_empty()){self.review_copy()}
                     if action(ui,"Interactive router in KiCad…",board){self.open_layout();self.editor()}
                 });
                 ui.menu_button("Inspect",|ui|{
                     if action(ui,"Focus selected object",native&&self.sel.as_ref().and_then(position).is_some())&&let Some(point)=self.sel.as_ref().and_then(position){self.layout.center=point;self.layout.zoom=self.layout.zoom.max(30.);self.layout.fit=false}
+                    ui.checkbox(&mut self.strict_checks, "Strict checks, review and checked export")
+                        .on_hover_text("Refill zones and report all track errors. Ignored rules and exclusions block clearance.");
                     if action(ui,"Run checks    F8",ready){self.start(Task::Checks)}
                     if action(ui,"Electrical rules (ERC)",ready&&sch){self.start(Task::CheckOnly("erc".into()))}
                     if action(ui,"Board rules (DRC)",ready&&board){self.start(Task::CheckOnly("drc".into()))}
@@ -396,6 +401,7 @@ impl App {
                         .clicked()
                 {
                     s.panel = 2;
+                    self.chat.open = false;
                     self.right = true
                 }
                 if ui

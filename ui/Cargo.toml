@@ -15,3 +15,6 @@ eframe={version="=0.32.3",default-features=false,features=["accesskit","default_
 rfd="0.15"
 resvg={version="=0.45.1",default-features=false,features=["text","system-fonts","raster-images"]}
 notify="8"
+
+workbench-runtime.workspace=true
+workbench-agent.workspace=true

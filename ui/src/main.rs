@@ -9,17 +9,22 @@ use std::{
     time::{Duration, Instant},
 };
 use workbench_core::*;
+use workbench_runtime::{Command as ToolCommand, Scheduler};
 mod bench;
 mod canvas;
+mod chat;
 mod layout;
 mod menus;
 mod panels;
+mod problems;
 mod verify;
 
 enum Task {
+    Report(PathBuf),
     Open(PathBuf),
     Preview,
     Review(Proposal, PathBuf),
+    Repair(String),
     Checks,
     CheckOnly(String),
     Export(String, PathBuf),
@@ -34,6 +39,9 @@ enum Event {
     Changed,
 }
 struct App {
+    chat: chat::Chat,
+    problems: problems::Problems,
+    scheduler: Scheduler,
     runtime: tokio::runtime::Runtime,
     sender: mpsc::Sender<anyhow::Result<Event>>,
     receiver: mpsc::Receiver<anyhow::Result<Event>>,
@@ -56,6 +64,7 @@ struct App {
     busy: Option<String>,
     next_preview: bool,
     stale: bool,
+    strict_checks: bool,
     error: bool,
     status: String,
     logs: String,
@@ -65,6 +74,7 @@ struct App {
     sel: Option<Value>,
     nets: Vec<Value>,
     issues: Vec<Value>,
+    finding_report: Option<PathBuf>,
     left: bool,
     right: bool,
     bottom: bool,
@@ -93,6 +103,9 @@ impl App {
         };
         let mut a = Self {
             runtime: rt,
+            chat: chat::Chat::default(),
+            problems: Default::default(),
+            scheduler: Scheduler::default(),
             sender,
             receiver,
             ctx: ctx.clone(),
@@ -114,6 +127,7 @@ impl App {
             busy: None,
             next_preview: false,
             stale: false,
+            strict_checks: false,
             error: false,
             status: "Ready".into(),
             logs: String::new(),
@@ -123,6 +137,7 @@ impl App {
             sel: None,
             nets: vec![],
             issues: vec![],
+            finding_report: None,
             left: pref("left", true),
             right: pref("right", true),
             bottom: pref("bottom", false),
@@ -188,14 +203,19 @@ impl App {
             self.pending = Some(path.clone());
             return;
         }
+        if matches!(task, Task::Open(_)) {
+            self.chat.detach();
+        }
         let p = self.p.clone();
-        let mut job = Job::new(cache_dir().with_file_name("PCB Workbench Reports"));
+        let mut job = Job::new(workbench_agent::reports());
         self.cancel = job.cancel.clone();
         self.busy = Some(
             match task {
+                Task::Report(_) => "Reading saved evidence",
                 Task::Open(_) => "Opening saved project",
                 Task::Preview => "Generating preview",
                 Task::Checks | Task::CheckOnly(_) => "Running checks",
+                Task::Repair(_) => "Checking a straight repair on a copy",
                 Task::Review(..) => "Checking candidate copy",
                 Task::Export(..) => "Exporting files",
                 Task::Nets => "Reading KiCad netlist",
@@ -209,6 +229,12 @@ impl App {
         let board = self.board;
         let layer = self.layer.clone();
         let sheet = self.sheet;
+        let profile = if self.strict_checks {
+            CheckProfile::Strict
+        } else {
+            CheckProfile::Project
+        };
+        let scheduler = self.scheduler.clone();
         self.runtime.spawn(async move {
             let result = async {
                 if let Task::Open(path) = task {
@@ -236,18 +262,52 @@ impl App {
                 };
                 let reply = match task {
                     Task::Open(_) => unreachable!(),
+                    Task::Report(path) => {
+                        let mut r = read_report(&path, &Page::default(), None)?;
+                        if path.ends_with("checks/report.json") && r.data["project_id"] != p.id {
+                            let base = path
+                                .parent()
+                                .unwrap()
+                                .parent()
+                                .unwrap()
+                                .join("baseline/report.json");
+                            let diff = compare_reports(&base, &path, None)?;
+                            let e = Evidence::read_recorded(&path)?;
+                            r.data["baseline_report"] = json!(base);
+                            r.data["candidate"] = json!(e.project);
+                            r.data["comparison"] = comparison_summary(&diff);
+                            r.freshness = diff.freshness;
+                        }
+                        anyhow::ensure!(
+                            r.freshness.as_deref() == Some("current") && p.fresh(),
+                            "Evidence is stale. Run the check again."
+                        );
+                        r
+                    }
+                    Task::Repair(net) => {
+                        scheduler
+                            .run(&p, job, ToolCommand::Repair { net, profile })
+                            .await?
+                    }
                     Task::Review(plan, out) => {
                         job.out = out;
-                        review(&p, &plan, &job, &Engine::detect().await?).await?
+                        scheduler
+                            .run(&p, job, ToolCommand::Candidate { plan, profile })
+                            .await?
                     }
                     Task::Simulation(spec, out) => {
                         job.out = out;
-                        simulate(&p, &Simulation::read(&spec)?, &job).await?
+                        let spec = twin::spec(&p, Simulation::read(&spec)?)?;
+                        scheduler
+                            .run(&p, job, ToolCommand::Simulate { spec })
+                            .await?
                     }
                     Task::Nets => {
+                        let _slot = scheduler.engine_slot().await?;
                         return Ok(Event::Nets(nets(&p, &Engine::detect().await?, &job).await?));
                     }
                     Task::Preview => {
+                        let _slot = scheduler.engine_slot().await?;
                         let e = Engine::detect().await?;
                         let bytes =
                             derived(&p, &e, &job, &x(if board { "board" } else { "schematic" }))
@@ -263,15 +323,16 @@ impl App {
                         return Ok(Event::Drawing(Arc::new(drawing)));
                     }
                     Task::CheckOnly(check) => {
-                        operate(
-                            &p,
-                            &job,
-                            &Engine::detect().await?,
-                            &[check],
-                            None,
-                            Value::Null,
-                        )
-                        .await?
+                        scheduler
+                            .run(
+                                &p,
+                                job,
+                                ToolCommand::Checks {
+                                    checks: vec![check],
+                                    profile,
+                                },
+                            )
+                            .await?
                     }
                     Task::Checks => {
                         let checks = match (p.sch.is_some(), p.pcb.is_some()) {
@@ -279,27 +340,23 @@ impl App {
                             (false, _) => vec!["drc"],
                             _ => vec!["erc"],
                         };
-                        operate(
-                            &p,
-                            &job,
-                            &Engine::detect().await?,
-                            &checks.into_iter().map(String::from).collect::<Vec<_>>(),
-                            None,
-                            Value::Null,
-                        )
-                        .await?
+                        let checks = checks.into_iter().map(String::from).collect();
+                        scheduler
+                            .run(&p, job, ToolCommand::Checks { checks, profile })
+                            .await?
                     }
                     Task::Export(kind, out) => {
                         job.out = out;
-                        operate(
-                            &p,
-                            &job,
-                            &Engine::detect().await?,
-                            &[],
-                            Some(&x(&kind)),
-                            Value::Null,
-                        )
-                        .await?
+                        scheduler
+                            .run(
+                                &p,
+                                job,
+                                ToolCommand::Export {
+                                    export: x(&kind),
+                                    profile,
+                                },
+                            )
+                            .await?
                     }
                 };
                 let (issues, logs) = if let Some(path) = reply.data["report"].as_str() {
@@ -370,6 +427,16 @@ impl App {
                     self.bottom = true;
                 }
                 Ok(Event::Loaded(p)) => {
+                    self.chat.bind(&p, &self.runtime);
+                    // Optional local diagnostic session follows only explicitly opened projects.
+                    if let Some(path) = std::env::var_os("PCB_WORKBENCH_SESSION")
+                        && let Err(error) = write_json(
+                            &PathBuf::from(path),
+                            &json!({"source":p.source,"revision":p.revision}),
+                        )
+                    {
+                        eprintln!("Cannot publish diagnostic session: {error}");
+                    }
                     self.board =
                         p.sch.is_none() || p.source.extension().is_some_and(|e| e == "kicad_pcb");
                     let old = std::mem::take(&mut self.layout);
@@ -393,6 +460,7 @@ impl App {
                         .filter(|v| v["type"] == "via")
                         .count();
                     self.candidate = None;
+                    self.problems = Default::default();
                     self.sheet = 0;
                     self.section = 0;
                     self.layer = "F.Cu".into();
@@ -403,6 +471,7 @@ impl App {
                     self.search.clear();
                     self.stale = false;
                     self.issues.clear();
+                    self.finding_report = None;
                     self.nets.clear();
                     self.logs.clear();
                     self.output = None;
@@ -434,64 +503,7 @@ impl App {
                     self.status = "Logical membership from the KiCad netlist".into()
                 }
                 Ok(Event::Evidence(r, issues, logs)) => {
-                    self.stale |= r.freshness.as_deref() == Some("stale");
-                    self.error = r.execution != "completed"
-                        || matches!(r.assessment.as_str(), "blocked" | "unsupported");
-                    self.output = r.data["report"]
-                        .as_str()
-                        .map(|s| PathBuf::from(s).parent().unwrap().to_owned())
-                        .or_else(|| r.data["dir"].as_str().map(PathBuf::from));
-                    if let Some(path) = r.data["candidate"].as_str() {
-                        self.candidate = Some(PathBuf::from(path));
-                        self.status = format!(
-                            "Candidate checks {} • {} findings • source unchanged in Workbench",
-                            r.assessment,
-                            issues.len()
-                        );
-                        self.logs = format!(
-                            "Candidate file\n{path}\n{}\n{logs}",
-                            serde_json::to_string_pretty(&issues).unwrap()
-                        );
-                        self.error |= r.assessment != "passed";
-                        self.bottom = true;
-                        continue;
-                    }
-                    if r.data["requested"]
-                        .as_array()
-                        .is_some_and(|a| !a.is_empty())
-                    {
-                        self.assessment = if let Some(requested) = r.data["requested"].as_array()
-                            && requested.len() == 1
-                        {
-                            format!(
-                                "{} {}",
-                                requested[0].as_str().unwrap_or("Check").to_uppercase(),
-                                r.assessment
-                            )
-                        } else {
-                            format!("Checks {}", r.assessment)
-                        };
-                        self.issues = issues;
-                    }
-                    self.status = if r.data["measurements"].is_object() {
-                        format!("Simulation {}  ·  assertions {}", r.execution, r.assessment)
-                    } else if self.error {
-                        r.data["limitations"]
-                            .as_array()
-                            .and_then(|a| a.last())
-                            .and_then(Value::as_str)
-                            .unwrap_or(&r.execution)
-                            .into()
-                    } else if r.data["requested"]
-                        .as_array()
-                        .is_some_and(|a| !a.is_empty())
-                    {
-                        format!("{}  ·  {}", self.assessment, r.data["checks"])
-                    } else {
-                        "Export complete".into()
-                    };
-                    self.logs = logs;
-                    self.bottom = true;
+                    self.apply_evidence(&r, issues, logs);
                 }
                 _ => (),
             }
@@ -510,6 +522,127 @@ impl App {
             self.next_preview = false;
             self.start(Task::Preview)
         }
+    }
+    fn apply_evidence(&mut self, r: &Reply, issues: Vec<Value>, logs: String) {
+        self.stale |= r.freshness.as_deref() == Some("stale");
+        self.error = r.execution != "completed"
+            || matches!(r.assessment.as_str(), "blocked" | "unsupported");
+        self.output = r.data["report"]
+            .as_str()
+            .map(|s| PathBuf::from(s).parent().unwrap().to_owned())
+            .or_else(|| r.data["dir"].as_str().map(PathBuf::from));
+        if r.data["requested"].is_array() {
+            self.problems.ignored = ["erc_ignored", "drc_ignored"]
+                .iter()
+                .map(|k| r.data["coverage"][k].as_array().map_or(0, Vec::len))
+                .sum();
+        }
+        if let Some(path) = r.data["candidate"].as_str() {
+            self.problems.overlay = None;
+            if let Some(source) = r.data.get("source_evidence") {
+                self.assessment = format!("Source checks {}", strval(source, "assessment"));
+                self.problems.groups =
+                    serde_json::from_value(source["problem_groups"].clone()).unwrap_or_default();
+                self.issues = source["issues"]["items"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                self.finding_report = r.data["baseline_report"].as_str().map(PathBuf::from);
+            }
+            self.candidate = Some(PathBuf::from(path));
+            let diff = &r.data["comparison"];
+            let comparable = diff["comparable"] == true && !self.stale;
+            self.problems.verified = comparable && diff["verified_fix"] == true;
+            let overlay = &diff["repair"]["segment"];
+            let segment = if overlay.is_object() {
+                overlay
+            } else {
+                &r.data["proposal"]["additions"][0]
+            };
+            if let Ok(op @ Addition::Segment { .. }) =
+                serde_json::from_value::<Addition>(segment.clone())
+                && !self.stale
+            {
+                self.open_layout();
+                if let Some(p) = &self.p
+                    && let Some(net) = segment["net"].as_str()
+                {
+                    self.layout.set_net(p, net);
+                    self.layout.fit = true;
+                    self.layout.fit_net = false;
+                }
+                self.problems.overlay = Some(op);
+                self.problems.show = true;
+            }
+            let delta = if comparable {
+                format!(
+                    "{} resolved • {} new • {} persistent • {} ambiguous",
+                    diff["resolved"], diff["new"], diff["persistent"], diff["ambiguous"]
+                )
+            } else {
+                "Comparison unavailable • see logs".into()
+            };
+            self.status = format!(
+                "Candidate ({}) {} • {delta}",
+                strval(&r.data, "profile"),
+                r.assessment
+            );
+            self.logs = format!(
+                "Candidate file\n{path}\nBaseline report\n{}\nComparison\n{}\nCoverage\n{}\nFindings\n{}\n{logs}",
+                strval(&r.data, "baseline_report"),
+                serde_json::to_string_pretty(diff).unwrap(),
+                serde_json::to_string_pretty(&r.data["coverage"]).unwrap(),
+                serde_json::to_string_pretty(&issues).unwrap()
+            );
+            self.error |= !comparable || r.assessment != "passed";
+            self.bottom = true;
+            return;
+        }
+        if r.data["requested"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty())
+        {
+            self.problems.overlay = None;
+            self.problems.verified = false;
+            self.assessment = if let Some(requested) = r.data["requested"].as_array()
+                && requested.len() == 1
+            {
+                format!(
+                    "{} {}",
+                    requested[0].as_str().unwrap_or("Check").to_uppercase(),
+                    r.assessment
+                )
+            } else {
+                format!("Checks {}", r.assessment)
+            };
+            self.problems.groups =
+                serde_json::from_value(r.data["problem_groups"].clone()).unwrap_or_default();
+            self.finding_report = r.data["report"].as_str().map(PathBuf::from);
+            self.issues = issues;
+        }
+        self.status = if r.data["measurements"].is_object() {
+            format!("Simulation {}  ·  assertions {}", r.execution, r.assessment)
+        } else if self.error {
+            r.data["message"]
+                .as_str()
+                .or_else(|| {
+                    r.data["limitations"]
+                        .as_array()
+                        .and_then(|a| a.last())
+                        .and_then(Value::as_str)
+                })
+                .unwrap_or(&r.execution)
+                .into()
+        } else if r.data["requested"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty())
+        {
+            format!("{}  ·  {}", self.assessment, r.data["checks"])
+        } else {
+            "Export complete".into()
+        };
+        self.logs = logs;
+        self.bottom = true;
     }
     fn preview(&mut self, board: bool, sheet: usize) {
         self.layout.native = false;
@@ -575,6 +708,7 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.poll();
+        self.poll_chat(ctx);
         self.panels(ctx);
         if let Some(mut v) = self.verify.take() {
             v.update(ctx, self);
@@ -596,6 +730,8 @@ impl eframe::App for App {
         }
     }
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.chat.stop();
+        self.scheduler.stop_all();
         self.cancel.stop()
     }
 }

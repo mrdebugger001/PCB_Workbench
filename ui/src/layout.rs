@@ -718,6 +718,57 @@ impl App {
             s.cursor = pt
         }
         let map = |pt| screen(pos(pt));
+        if !self.stale
+            && self.problems.show
+            && let Some(Addition::Segment {
+                start_nm,
+                end_nm,
+                width_nm,
+                layer,
+                ..
+            }) = &self.problems.overlay
+            && !s.hidden.contains(layer)
+        {
+            let ends = [map(*start_nm), map(*end_nm)];
+            let color = if self.problems.verified {
+                Color32::from_rgb(69, 233, 167)
+            } else {
+                Color32::from_rgb(255, 176, 68)
+            };
+            let w = (*width_nm as f32 * z / 1e6).max(3.);
+            pen.line_segment(ends, Stroke::new(w + 9., color.gamma_multiply(0.25)));
+            pen.line_segment(ends, Stroke::new(w, color));
+            for pt in ends {
+                pen.circle_stroke(pt, 10., Stroke::new(2.0_f32, color));
+            }
+        }
+        if !self.stale
+            && let Some(item) = self.sel.as_ref().filter(|v| v["type"] == "expected_pad")
+            && let Some(pt) = position(item)
+        {
+            let point = screen(pt);
+            let warning = Color32::from_rgb(255, 172, 64);
+            let size = (0.85 * z).max(13.);
+            pen.circle_stroke(point, size, Stroke::new(2.0_f32, warning));
+            for y in [-1., 1.] {
+                let delta = vec2(7., y * 7.);
+                pen.line_segment(
+                    [point - delta, point + delta],
+                    Stroke::new(2.0_f32, warning),
+                );
+            }
+            pen.text(
+                point + vec2(0., size + 6.),
+                Align2::CENTER_TOP,
+                format!(
+                    "Expected {}.{}",
+                    strval(item, "reference"),
+                    strval(item, "pin")
+                ),
+                FontId::proportional(14.),
+                warning,
+            );
+        }
         for addition in &s.additions {
             match addition {
                 Addition::Segment {

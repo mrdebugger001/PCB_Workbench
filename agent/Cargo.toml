@@ -1,0 +1,12 @@
+[package]
+name="workbench-agent"
+version.workspace=true
+rust-version.workspace=true
+edition.workspace=true
+[dependencies]
+workbench-core.workspace=true
+serde.workspace=true
+serde_json.workspace=true
+tokio.workspace=true
+anyhow.workspace=true
+workbench-runtime.workspace=true

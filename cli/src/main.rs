@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 use workbench_core::*;
-mod job;
+use workbench_runtime::{Command as Tool, Scheduler, lookup};
 mod mcp;
 
 #[derive(Parser)]
@@ -33,7 +33,7 @@ struct Cli {
     timeout: u64,
     #[arg(long, global = true)]
     no_cache: bool,
-    /// Register check, simulate or export under a unique ID for get-job and cancel-job.
+    /// Track check, diagnose, repair-open, review-candidate, simulate or export with get-job and cancel-job.
     #[arg(long, global = true)]
     job_id: Option<String>,
 }
@@ -60,11 +60,35 @@ impl Paging {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Derive and check one supported straight copper repair in a new copy.
+    RepairOpen {
+        path: PathBuf,
+        #[arg(long)]
+        net: String,
+        #[arg(long, default_value = "project")]
+        profile: String,
+    },
+    /// Diagnose the saved project with explicit coverage.
+    Diagnose {
+        path: PathBuf,
+        #[arg(long, default_value = "strict")]
+        profile: String,
+    },
+    /// Explain one issue in a saved report.
+    ExplainIssue {
+        path: PathBuf,
+        #[arg(long)]
+        issue_key: String,
+    },
+    /// Compare two saved reports.
+    CompareReports { base: PathBuf, candidate: PathBuf },
     /// Detect installed engines and supported flags.
     #[command(alias = "capabilities")]
     Doctor,
     /// Read a .kicad_pro, .kicad_sch, .kicad_pcb or directory.
     Inspect { path: PathBuf },
+    /// Generate concrete plans for an unmodified Twin RC fixture under --out.
+    TwinExamples { path: PathBuf },
     /// Trace a board net and sum straight tracks by layer.
     TraceNet {
         path: PathBuf,
@@ -86,6 +110,9 @@ enum Command {
         path: PathBuf,
         #[arg(long)]
         plan: PathBuf,
+        /// Apply the same project or strict policy to both copies.
+        #[arg(long, default_value = "project")]
+        profile: CheckProfile,
     },
     /// Query components, pins, sheets, footprints, pads, geometry, zones, texts, artwork, layers, board_nets or logical nets.
     Query {
@@ -164,7 +191,7 @@ fn open(path: &Path, expected: &Option<String>) -> Result<Project> {
 }
 async fn query(p: &Project, kind: &str, page: &Page, job: &Job) -> Result<Reply> {
     let data = if kind == "nets" {
-        page.select(nets(p, &Engine::detect().await?, job).await?.iter())
+        page.select(shared_nets(p, &Engine::detect().await?, job).await?.iter())
     } else {
         p.query(kind, page)?
     };
@@ -222,7 +249,7 @@ async fn batch_one(
     {
         let folder = dunce::canonicalize(&job.out)?.join(id);
         let path = folder.join("report.json");
-        if let Ok(e) = Evidence::read(&path)
+        if let Ok(e) = Evidence::read_recorded(&path)
             && e.provenance == meta
             && e.reusable(&folder, &key)
         {
@@ -321,27 +348,46 @@ async fn run(c: Cli) -> Result<u8> {
         }
     });
     let load = |path: &Path| open(path, &c.revision);
-    let registered = if let Some(id) = &c.job_id {
+    if let Some(id) = c.job_id {
         ensure!(
             matches!(
                 c.command,
-                Command::Check { .. } | Command::Export { .. } | Command::Simulate { .. }
+                Command::Check { .. }
+                    | Command::Export { .. }
+                    | Command::Simulate { .. }
+                    | Command::ReviewCandidate { .. }
+                    | Command::RepairOpen { .. }
+                    | Command::Diagnose { .. }
             ),
-            "invalid_request: --job-id applies to check, simulate and export"
+            "invalid_request: --job-id requires a scheduled job"
         );
-        Some(job::Active::begin(
-            &job.out,
-            id,
-            c.revision.as_deref(),
-            job.cancel.clone(),
-        )?)
-    } else {
-        None
-    };
-    let mut reply = match c.command {
-        Command::GetJob { id } => job::lookup(&job.out, &id, false)?,
-        Command::CancelJob { id } => job::lookup(&job.out, &id, true)?,
+        job.id = id;
+    }
+    let scheduler = Scheduler::default();
+    let reply = match c.command {
+        Command::GetJob { id } => lookup(&job.out, &id, false, None)?,
+        Command::CancelJob { id } => lookup(&job.out, &id, true, None)?,
+        Command::RepairOpen { path, net, profile } => {
+            scheduler
+                .run(
+                    &load(&path)?,
+                    job,
+                    Tool::Repair {
+                        net,
+                        profile: profile.parse()?,
+                    },
+                )
+                .await?
+        }
+        Command::Diagnose { path, profile } => {
+            scheduler
+                .run(&load(&path)?, job, Tool::diagnose(profile.parse()?))
+                .await?
+        }
+        Command::ExplainIssue { path, issue_key } => explain_issue(&path, &issue_key, None)?,
+        Command::CompareReports { base, candidate } => compare_reports(&base, &candidate, None)?,
         Command::Doctor => Reply::new(None, doctor().await),
+        Command::TwinExamples { path } => twin::generate(&load(&path)?, &job)?,
         Command::Inspect { path } => {
             let p = load(&path)?;
             Reply::new(Some(&p.revision), p.summary())
@@ -354,29 +400,32 @@ async fn run(c: Cli) -> Result<u8> {
             let p = load(&path)?;
             Reply::new(Some(&p.revision), p.measure(&from, &to)?)
         }
-        Command::ReviewCandidate { path, plan } => {
-            review(
-                &load(&path)?,
-                &serde_json::from_slice(&bounded(&plan, 1 << 20)?)?,
-                &job,
-                &Engine::detect().await?,
-            )
-            .await?
+        Command::ReviewCandidate {
+            path,
+            plan,
+            profile,
+        } => {
+            let p = load(&path)?;
+            let plan = twin::plan(&p, serde_json::from_slice(&bounded(&plan, 1 << 20)?)?)?;
+            scheduler
+                .run(&p, job, Tool::Candidate { plan, profile })
+                .await?
         }
         Command::GetItem { path, id } => get_item(&load(&path)?, &id, &job).await?,
         Command::Query { path, kind, page } => {
             query(&load(&path)?, &kind, &page.page(), &job).await?
         }
         Command::Check { path, checks } => {
-            operate(
-                &load(&path)?,
-                &job,
-                &Engine::detect().await?,
-                &checks,
-                None,
-                Value::Null,
-            )
-            .await?
+            scheduler
+                .run(
+                    &load(&path)?,
+                    job,
+                    Tool::Checks {
+                        checks,
+                        profile: CheckProfile::Project,
+                    },
+                )
+                .await?
         }
         Command::Report { path, page } => read_report(&path, &page.page(), None)?,
         Command::Export {
@@ -385,18 +434,21 @@ async fn run(c: Cli) -> Result<u8> {
             page,
             layers,
         } => {
-            operate(
-                &load(&path)?,
-                &job,
-                &Engine::detect().await?,
-                &[],
-                Some(&Export { kind, page, layers }),
-                Value::Null,
-            )
-            .await?
+            scheduler
+                .run(
+                    &load(&path)?,
+                    job,
+                    Tool::Export {
+                        export: Export { kind, page, layers },
+                        profile: CheckProfile::Project,
+                    },
+                )
+                .await?
         }
         Command::Simulate { path, spec } => {
-            simulate(&load(&path)?, &Simulation::read(&spec)?, &job).await?
+            let p = load(&path)?;
+            let spec = twin::spec(&p, Simulation::read(&spec)?)?;
+            scheduler.run(&p, job, Tool::Simulate { spec }).await?
         }
         Command::ClearCache => Reply::new(None, json!({"remaining_bytes":trim_cache(true)?})),
         Command::Schema => Reply::new(
@@ -411,10 +463,6 @@ async fn run(c: Cli) -> Result<u8> {
             return Ok(0);
         }
     };
-    if let Some(active) = registered {
-        reply.data["job_id"] = json!(c.job_id);
-        active.finish(&reply)?;
-    }
     print_reply(&reply, c.json);
     Ok(code(&reply))
 }

@@ -298,6 +298,208 @@
   },
   "report": {
     "$defs": {
+      "Addition": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "end_nm": {
+                "items": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "layer": {
+                "type": "string"
+              },
+              "net": {
+                "type": "string"
+              },
+              "op": {
+                "const": "segment",
+                "type": "string"
+              },
+              "start_nm": {
+                "items": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "width_nm": {
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "op",
+              "start_nm",
+              "end_nm",
+              "width_nm",
+              "layer",
+              "net"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "at_nm": {
+                "items": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "drill_nm": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "net": {
+                "type": "string"
+              },
+              "op": {
+                "const": "via",
+                "type": "string"
+              },
+              "size_nm": {
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "op",
+              "at_nm",
+              "size_nm",
+              "drill_nm",
+              "net"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "at_nm": {
+                "items": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "layer": {
+                "type": "string"
+              },
+              "op": {
+                "const": "text",
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "op",
+              "at_nm",
+              "layer",
+              "text"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "end_nm": {
+                "items": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "layer": {
+                "type": "string"
+              },
+              "op": {
+                "const": "line",
+                "type": "string"
+              },
+              "start_nm": {
+                "items": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "width_nm": {
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "op",
+              "start_nm",
+              "end_nm",
+              "width_nm",
+              "layer"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "end_nm": {
+                "items": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "layer": {
+                "type": "string"
+              },
+              "op": {
+                "const": "rectangle",
+                "type": "string"
+              },
+              "start_nm": {
+                "items": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "width_nm": {
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "op",
+              "start_nm",
+              "end_nm",
+              "width_nm",
+              "layer"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Engine": {
         "properties": {
           "identity": {
@@ -321,6 +523,71 @@
           "version",
           "supported",
           "identity"
+        ],
+        "type": "object"
+      },
+      "Problem": {
+        "properties": {
+          "family": {
+            "type": "string"
+          },
+          "islands": {
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "issue_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "links": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "net": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "segment": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Addition"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "family",
+          "net",
+          "title",
+          "reason",
+          "links",
+          "issue_keys"
         ],
         "type": "object"
       },
@@ -440,6 +707,13 @@
           "string",
           "null"
         ]
+      },
+      "problem_groups": {
+        "default": [],
+        "items": {
+          "$ref": "#/$defs/Problem"
+        },
+        "type": "array"
       },
       "project": {
         "type": "string"
@@ -618,6 +892,14 @@
       "analysis": {
         "$ref": "#/$defs/Analysis"
       },
+      "component_bindings": {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "default": {},
+        "description": "Optional deck element to exact schematic component ID. Validates values only.",
+        "type": "object"
+      },
       "deck": {
         "type": "string"
       },
@@ -632,6 +914,20 @@
           "type": "array"
         },
         "default": {},
+        "type": "object"
+      },
+      "expected_range_v": {
+        "additionalProperties": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "default": {},
+        "description": "Voltage envelope over all recorded samples.",
         "type": "object"
       },
       "models": {

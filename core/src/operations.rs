@@ -39,6 +39,8 @@ pub struct Evidence {
     pub policy: String,
     pub rule_profile: Value,
     pub limitations: Vec<String>,
+    #[serde(default)]
+    pub problem_groups: Vec<Problem>,
     pub issues: Vec<Value>,
     pub traces: Vec<Trace>,
     pub artifacts: BTreeMap<PathBuf, String>,
@@ -54,8 +56,56 @@ pub fn artifacts(dir: &Path) -> Result<BTreeMap<PathBuf, String>> {
     }
     Ok(files)
 }
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum CheckProfile {
+    #[default]
+    Project,
+    Strict,
+}
+
+impl std::str::FromStr for CheckProfile {
+    type Err = anyhow::Error;
+    fn from_str(s: &str) -> Result<Self> {
+        match s {
+            "project" => Ok(Self::Project),
+            "strict" => Ok(Self::Strict),
+            _ => bail!("unsupported_operation: profile must be project or strict"),
+        }
+    }
+}
+
+impl CheckProfile {
+    fn drc_flags(self, parity: bool) -> Vec<&'static str> {
+        let mut flags = CHECK_FLAGS.to_vec();
+        if self == Self::Strict {
+            flags.extend(["--refill-zones", "--all-track-errors"]);
+        }
+        if parity {
+            flags.push("--schematic-parity");
+        }
+        flags
+    }
+    fn policy(self, p: &Project, checks: &[String], export: Option<&Export>) -> Value {
+        let names: BTreeSet<_> = checks.iter().map(String::as_str).collect();
+        // Only additive board edits are supported. Everything else, including rules,
+        // schematic, local libraries and external dependencies, must match exactly.
+        let inputs: BTreeMap<_, _> = p
+            .files
+            .iter()
+            .filter(|(k, _)| Some(*k) != p.pcb.as_ref())
+            .collect();
+        json!({"version":1,"profile":self,"checks":names,"export":export,
+            "erc":names.contains("erc").then_some(CHECK_FLAGS),
+            "drc":(names.contains("drc") || names.contains("parity")).then(||self.drc_flags(names.contains("parity"))),
+            "inputs":hash(serde_json::to_vec(&(inputs,&p.external,&p.missing)).unwrap())})
+    }
+}
 pub fn fingerprint(p: &Project, e: &Engine, checks: &[String], export: Option<&Export>) -> String {
-    hash(serde_json::to_vec(&("1.1.0", &p.id, &p.revision, e, checks, export)).unwrap())
+    policy_key(p, e, &CheckProfile::Project.policy(p, checks, export))
+}
+fn policy_key(p: &Project, e: &Engine, policy: &Value) -> String {
+    hash(serde_json::to_vec(&(&p.id, &p.revision, e, policy)).unwrap())
 }
 impl Evidence {
     pub fn page(&self, path: &Path, page: &Page) -> Reply {
@@ -68,7 +118,8 @@ impl Evidence {
         let mut reply = Reply::new(
             Some(&self.revision),
             json!({"report":path,"report_id":self.report_id,"project_id":self.project_id,"prepared_board":self.prepared_board,
-            "requested":self.requested,"completed":self.completed,"checks":self.checks,"policy":self.policy,"limitations":self.limitations,"counts":counts,
+            "coverage":self.rule_profile,"profile":self.request["policy"]["profile"],"requested":self.requested,"completed":self.completed,"checks":self.checks,"policy":self.policy,"limitations":self.limitations,"counts":counts,
+            "problem_groups":self.problem_groups.iter().take(200).collect::<Vec<_>>(), "group_count":self.problem_groups.len(),
             "issues":page.select(self.issues.iter()),"artifacts":self.artifacts,"engine":self.engine.version}),
         );
         reply.execution = self.execution.clone();
@@ -86,26 +137,33 @@ impl Evidence {
             && matches!(self.assessment.as_str(), "passed" | "violated")
             && self.freshness == "current"
             && !self.artifacts.is_empty()
-            && self.artifacts.iter().all(|(p, h)| {
-                inside(path, p)
-                    .and_then(|p| hash_file(&p))
-                    .is_ok_and(|x| &x == h)
-            })
+            && self.valid_artifacts(path)
+    }
+    pub fn read_recorded(path: &Path) -> Result<Self> {
+        let bytes = bounded(path, 64 << 20)?;
+        ensure!(
+            lineage::recorded(path, &bytes),
+            "unverified: unknown report"
+        );
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+    pub(crate) fn valid_artifacts(&self, path: &Path) -> bool {
+        self.artifacts.iter().all(|(p, h)| {
+            inside(path, p)
+                .and_then(|p| hash_file(&p))
+                .is_ok_and(|x| &x == h)
+        })
     }
 }
 pub fn read_report(path: &Path, page: &Page, allowed_root: Option<&Path>) -> Result<Reply> {
-    let mut e = Evidence::read(path)?;
-    if !allowed_root.is_none_or(|root| inside(root, &e.project).is_ok())
-        || !Project::open(&e.project)
-            .is_ok_and(|p| p.revision == e.revision && p.id == e.project_id)
-    {
-        e.freshness = "stale".into()
-    }
-    Ok(e.page(path, page))
+    Ok(lineage::CheckedReport::load(path, allowed_root)?.page(path, page))
 }
-fn netlist(path: &Path) -> Result<Vec<Value>> {
+pub(crate) fn netlist(path: &Path) -> Result<Vec<Value>> {
     let b = bounded(path, 64 << 20)?;
-    let n = sexp::parse(std::str::from_utf8(&b)?)?;
+    parse_netlist(&b)
+}
+fn parse_netlist(b: &[u8]) -> Result<Vec<Value>> {
+    let n = sexp::parse(std::str::from_utf8(b)?)?;
     ensure!(
         n.name() == "export" && n.get("components").is_some(),
         "engine_error: invalid netlist"
@@ -119,6 +177,7 @@ fn netlist(path: &Path) -> Result<Vec<Value>> {
     }).collect())
 }
 struct Work<'a> {
+    profile: CheckProfile,
     p: &'a Project,
     job: &'a Job,
     dir: PathBuf,
@@ -213,7 +272,7 @@ impl Work<'_> {
                 v,
             ))?);
             items.push(json!({"key":key,"check":check,"rule":v["type"],"severity":if excluded{"exclusion"}else{severity},
-                "message":v["description"],"document":doc,"sheet":sheet,"units":"mm","items":v["items"],"original_severity":severity,"exclusion_comment":v.get("comment").or_else(||v.get("exclusion_comment"))}));
+                "comparison_key":hash(serde_json::to_vec(&(check, doc, sheet, &v["type"], v["items"].as_array().map(|items| {let mut ids:Vec<_>=items.iter().filter_map(|i|i["uuid"].as_str()).collect(); ids.sort(); ids})))?),"message":v["description"],"document":doc,"sheet":sheet,"units":"mm","items":v["items"],"original_severity":severity,"exclusion_comment":v.get("comment").or_else(||v.get("exclusion_comment"))}));
         }
         Ok(items)
     }
@@ -281,9 +340,9 @@ impl Work<'_> {
         Ok(())
     }
     async fn drc(&mut self, check: bool, parity: bool) -> Result<()> {
-        let mut flags = CHECK_FLAGS.to_vec();
-        if parity {
-            flags.push("--schematic-parity")
+        let flags = self.profile.drc_flags(parity);
+        if self.profile == CheckProfile::Strict {
+            self.e.engine.require("strict")?;
         }
         let path = self.dir.join("drc.json");
         self.invoke("drc", &path, &flags).await?;
@@ -541,6 +600,32 @@ impl Work<'_> {
             "passed"
         }
         .into();
+        let missing_coverage = (erc && !self.e.rule_profile["erc_ignored"].is_array())
+            || ((drc || parity) && !self.e.rule_profile["drc_ignored"].is_array());
+        if missing_coverage {
+            self.e
+                .limitations
+                .push("Missing KiCad ignored-check metadata".into());
+            if self.e.assessment == "passed" {
+                self.e.assessment = "blocked".into();
+            }
+        }
+        if self.profile == CheckProfile::Strict {
+            let ignored = ["erc_ignored", "drc_ignored"].iter().any(|k| {
+                self.e.rule_profile[k]
+                    .as_array()
+                    .is_some_and(|v| !v.is_empty())
+            });
+            let excluded = self.e.issues.iter().any(|v| v["severity"] == "exclusion");
+            if ignored || excluded {
+                self.e.limitations.push(
+                    "Strict coverage requires review of ignored checks and exclusions".into(),
+                );
+                if self.e.assessment == "passed" {
+                    self.e.assessment = "blocked".into();
+                }
+            }
+        }
         if let Some(x) = export {
             if manufacturing && self.e.assessment != "passed" {
                 self.e
@@ -562,6 +647,62 @@ pub async fn operate(
     export: Option<&Export>,
     provenance: Value,
 ) -> Result<Reply> {
+    run_operation(
+        p,
+        job,
+        e,
+        checks,
+        export,
+        RunOptions {
+            profile: CheckProfile::Project,
+            provenance,
+            manifest_hash: None,
+        },
+    )
+    .await
+}
+
+pub async fn export_with_profile(
+    p: &Project,
+    job: &Job,
+    engine: &Engine,
+    export: &Export,
+    profile: CheckProfile,
+) -> Result<Reply> {
+    run_operation(
+        p,
+        job,
+        engine,
+        &[],
+        Some(export),
+        RunOptions {
+            profile,
+            provenance: Value::Null,
+            manifest_hash: None,
+        },
+    )
+    .await
+}
+
+pub(crate) struct RunOptions {
+    pub profile: CheckProfile,
+    pub provenance: Value,
+    pub manifest_hash: Option<String>,
+}
+
+pub(crate) async fn run_operation(
+    p: &Project,
+    job: &Job,
+    e: &Engine,
+    checks: &[String],
+    export: Option<&Export>,
+    options: RunOptions,
+) -> Result<Reply> {
+    let RunOptions {
+        profile,
+        provenance,
+        manifest_hash,
+    } = options;
     let checks = if export.is_some_and(|x| x.kind == "manufacturing") {
         vec!["erc".into(), "drc".into(), "parity".into()]
     } else {
@@ -578,13 +719,39 @@ pub async fn operate(
     job.cancel.check()?;
     let snap = p.capture(&job.cancel)?;
     let dir = job.folder()?;
-    let evidence=Evidence{schema_version:"1".into(),tool_version:env!("CARGO_PKG_VERSION").into(),report_id:job.id.clone(),project_id:p.id.clone(),project:p.source.clone(),
-        revision:p.revision.clone(),fingerprint:fingerprint(p,e,&checks,export),engine:e.clone(),source_board:p.pcb.as_ref().map(|b|p.files[b].clone()),prepared_board:None,
-        request:json!({"checks":checks,"export":export}),checks:checks.iter().map(|s|(s.clone(),"blocked".into())).collect(),requested:checks,completed:vec![],assessment:"blocked".into(),
-        execution:"completed".into(),freshness:"current".into(),policy:"KiCad project rules. Errors and warnings fail. Exclusions retained without failing.".into(),
-        rule_profile:json!({"source_hashes":p.files,"external_hashes":p.external}),limitations:vec!["Saved state only. Functional behavior, human review and hardware testing not assessed.".into()],
-        issues:vec![],traces:vec![],artifacts:BTreeMap::new(),provenance};
+    let policy = profile.policy(p, &checks, export);
+    let evidence = Evidence {
+        schema_version: "1".into(),
+        tool_version: env!("CARGO_PKG_VERSION").into(),
+        report_id: job.id.clone(),
+        project_id: p.id.clone(),
+        project: p.source.clone(),
+        revision: p.revision.clone(),
+        fingerprint: policy_key(p,e,&policy),
+        engine: e.clone(),
+        source_board: p.pcb.as_ref().map(|b|p.files[b].clone()),
+        prepared_board: None,
+        request: json!({"checks":checks,"export":export,"policy":policy,"manifest_hash":manifest_hash}),
+        checks: checks.iter().map(|s|(s.clone(),"blocked".into())).collect(),
+        requested: checks,
+        completed: vec![],
+        assessment: "blocked".into(),
+        execution: "completed".into(),
+        freshness: "current".into(),
+        policy: match profile {
+            CheckProfile::Project => "KiCad project rules. Errors and warnings fail. Exclusions retained without failing.",
+            CheckProfile::Strict => "KiCad strict checks. Ignored rules or exclusions prevent clearance.",
+        }.into(),
+        rule_profile: json!({"source_hashes":p.files,"external_hashes":p.external}),
+        limitations:vec!["Saved state only. Functional behavior, human review and hardware testing not assessed.".into()],
+        issues:vec![],
+        problem_groups:vec![],
+        traces:vec![],
+        artifacts:BTreeMap::new(),
+        provenance,
+    };
     let mut work = Work {
+        profile,
         p,
         job,
         snap,
@@ -616,9 +783,21 @@ pub async fn operate(
     if !p.fresh() {
         work.e.freshness = "stale".into()
     }
+    if work.e.execution == "completed"
+        && work.e.freshness == "current"
+        && work.e.completed.iter().any(|k| k == "drc")
+        && !work.e.issues.is_empty()
+    {
+        let nets = if work.e.completed.iter().any(|k| k == "parity") {
+            netlist(&work.dir.join("preflight.net"))?
+        } else {
+            vec![]
+        };
+        work.e.problem_groups = problems::group(p, &work.e.issues, &nets);
+    }
     work.e.artifacts = artifacts(&work.dir)?;
     let path = work.dir.join("report.json");
-    write_json(&path, &work.e)?;
+    lineage::save_report(&path, &work.e)?;
     let mut reply = work.e.page(&path, &Page::default());
     if reply.execution != "completed" || reply.assessment == "blocked" {
         let reason = work
@@ -672,8 +851,66 @@ pub async fn derived(p: &Project, e: &Engine, job: &Job, x: &Export) -> Result<V
     Ok(bytes)
 }
 pub async fn nets(p: &Project, e: &Engine, job: &Job) -> Result<Vec<Value>> {
+    Ok((*shared_nets(p, e, job).await?).clone())
+}
+type NetCache = std::collections::VecDeque<(String, Arc<Vec<Value>>, usize)>;
+static NET_CACHE: std::sync::OnceLock<std::sync::Mutex<NetCache>> = std::sync::OnceLock::new();
+pub async fn shared_nets(p: &Project, e: &Engine, job: &Job) -> Result<Arc<Vec<Value>>> {
+    ensure!(p.fresh(), "stale_revision: reload the design");
+    job.cancel.check()?;
+    let key = fingerprint(p, e, &[], Some(&Export::new("netlist")));
+    let cache = NET_CACHE.get_or_init(Default::default);
+    if job.cache {
+        let mut c = cache.lock().unwrap();
+        if let Some(index) = c.iter().position(|(k, _, _)| *k == key) {
+            let entry = c.remove(index).unwrap();
+            let rows = entry.1.clone();
+            c.push_back(entry);
+            return Ok(rows);
+        }
+    }
     let bytes = derived(p, e, job, &Export::new("netlist")).await?;
-    let mut f = tempfile::NamedTempFile::new()?;
-    f.write_all(&bytes)?;
-    netlist(f.path())
+    let rows = Arc::new(parse_netlist(&bytes)?);
+    ensure!(p.fresh(), "stale_revision: changed during netlist loading");
+    let size = serde_json::to_vec(&*rows)?.len();
+    if job.cache && size <= 8 << 20 {
+        let mut c = cache.lock().unwrap();
+        c.retain(|(k, _, _)| k != &key);
+        while !c.is_empty()
+            && (c.len() >= 4 || c.iter().map(|v| v.2).sum::<usize>() + size > 8 << 20)
+        {
+            c.pop_front();
+        }
+        c.push_back((key, rows.clone(), size));
+    }
+    Ok(rows)
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+
+    #[test]
+    fn effective_policy_tracks_scope_and_rule_inputs() {
+        let mut p =
+            Project::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/pair")).unwrap();
+        let mut checks = ["erc", "drc", "parity"].map(String::from);
+        let project = CheckProfile::Project.policy(&p, &checks, None);
+        checks.reverse();
+        assert_eq!(project, CheckProfile::Project.policy(&p, &checks, None));
+        assert_ne!(
+            project,
+            CheckProfile::Project.policy(&p, &checks[1..], None)
+        );
+        let strict = CheckProfile::Strict.policy(&p, &checks, None);
+        assert_ne!(project["drc"], strict["drc"]);
+        assert!(
+            strict["drc"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("--refill-zones"))
+        );
+        p.files.insert("pair.kicad_dru".into(), hash("different"));
+        assert_ne!(project, CheckProfile::Project.policy(&p, &checks, None));
+    }
 }

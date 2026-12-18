@@ -24,13 +24,10 @@ impl Project {
             !net.is_empty() && self.rows["board_nets"].iter().any(|n| n["name"] == net),
             "item_not_found: choose an assigned board net"
         );
-        let members = ["pads", "geometry", "zones"]
-            .into_iter()
-            .flat_map(|k| self.rows[k].iter())
-            .filter(|v| v["board_net"] == net);
+        let members = self.net_items(net);
         let mut lengths = BTreeMap::new();
         let (mut pads, mut segments, mut vias) = (0, 0, 0);
-        for v in members.clone() {
+        for v in self.net_items(net) {
             if v["type"] == "segment" {
                 let [x, y] = coordinates(v).context("parse_error: segment")?;
                 let [u, w]: Point = serde_json::from_value(v["end_nm"].clone())?;
@@ -132,7 +129,9 @@ fn quoted(s: &str) -> Result<String> {
 }
 impl Addition {
     fn render(&self, p: &Project) -> Result<String> {
-        let id = uid();
+        self.render_id(p, &uid())
+    }
+    pub(crate) fn render_id(&self, p: &Project, id: &str) -> Result<String> {
         let net_id = |net: &str| -> Result<String> {
             let v = p.rows["board_nets"]
                 .iter()
@@ -248,6 +247,86 @@ impl Addition {
 }
 
 pub async fn review(p: &Project, plan: &Proposal, job: &Job, engine: &Engine) -> Result<Reply> {
+    review_with_profile(p, plan, job, engine, CheckProfile::Project).await
+}
+
+pub async fn review_with_profile(
+    p: &Project,
+    plan: &Proposal,
+    job: &Job,
+    engine: &Engine,
+    profile: CheckProfile,
+) -> Result<Reply> {
+    review_into(p, plan, job, engine, profile, None).await
+}
+
+/// Derive the change from a fresh native report. Callers supply no geometry.
+pub async fn repair_open(
+    p: &Project,
+    net: &str,
+    job: &Job,
+    engine: &Engine,
+    profile: CheckProfile,
+) -> Result<Reply> {
+    ensure!(
+        !net.is_empty() && p.rows["board_nets"].iter().any(|v| v["name"] == net),
+        "invalid_request: choose an exact board net"
+    );
+    let mut baseline = job.clone();
+    baseline.out = job.folder()?;
+    baseline.id = "baseline".into();
+    let mut source = check_with_profile(
+        p,
+        &baseline,
+        engine,
+        &["drc".into(), "erc".into(), "parity".into()],
+        profile,
+    )
+    .await?;
+    job.cancel.check()?;
+    if source.execution != "completed" || source.freshness.as_deref() != Some("current") {
+        return Ok(source);
+    }
+    let groups: Vec<Problem> = serde_json::from_value(source.data["problem_groups"].clone())?;
+    let target = groups.iter().find(|g| g.net == net);
+    if let Some(segment) = target.and_then(|t| t.segment.clone())
+        && source.assessment == "violated"
+        && source.data["checks"]["parity"] == "passed"
+        && source.data["checks"]["erc"] == "passed"
+    {
+        let plan = Proposal {
+            revision: p.revision.clone(),
+            additions: vec![segment],
+        };
+        let mut result =
+            review_into(p, &plan, job, engine, profile, Some((baseline.out, net))).await?;
+        // Keep source navigation separate from the candidate's (normally empty) findings.
+        result.data["source_evidence"] = json!({
+            "assessment": source.assessment,
+            "problem_groups": source.data["problem_groups"],
+            "issues": source.data["issues"]
+        });
+        return Ok(result);
+    }
+    let reason = target
+        .map(|g| format!("{} · {}. {}", g.family, g.title, g.reason))
+        .unwrap_or_else(|| {
+            "No supported, uniquely mapped copper gap. Inspect the saved findings.".into()
+        });
+    source.assessment = "blocked".into();
+    source.data["error"] = json!("repair_blocked");
+    source.data["message"] = json!(format!("No routing attempted. {reason}"));
+    Ok(source)
+}
+
+async fn review_into(
+    p: &Project,
+    plan: &Proposal,
+    job: &Job,
+    engine: &Engine,
+    profile: CheckProfile,
+    repair: Option<(PathBuf, &str)>,
+) -> Result<Reply> {
     p.verify(Some(&plan.revision))?;
     ensure!(
         (1..=500).contains(&plan.additions.len()),
@@ -275,7 +354,10 @@ pub async fn review(p: &Project, plan: &Proposal, job: &Job, engine: &Engine) ->
             && root.list().len() == sexp::parse(&input)?.list().len() + lines.len(),
         "parse_error: invalid addition count"
     );
-    let dir = job.folder()?;
+    let (dir, repair_net) = match repair {
+        Some((dir, net)) => (dir, Some(net)),
+        None => (job.folder()?, None),
+    };
     let copy = dir.join("candidate");
     fs::create_dir(&copy)?;
     for file in p.files.keys() {
@@ -290,20 +372,62 @@ pub async fn review(p: &Project, plan: &Proposal, job: &Job, engine: &Engine) ->
     }
     let path = copy.join(p.source.strip_prefix(&p.root)?);
     let candidate = Project::open(&path)?;
+    let mut expected_files = p.files.clone();
+    expected_files.insert(pcb.clone(), hash(&output));
+    ensure!(
+        candidate.source == path
+            && candidate.files == expected_files
+            && candidate.external == p.external
+            && candidate.missing == p.missing,
+        "stale_revision: unexpected candidate inputs"
+    );
     write_json(&dir.join("changes.json"), plan)?;
+    let manifest = lineage::Manifest {
+        lineage_id: p.id.clone(),
+        parent: p.source.clone(),
+        parent_revision: p.revision.clone(),
+        candidate_id: candidate.id.clone(),
+        candidate_revision: candidate.revision.clone(),
+        changes_hash: hash(serde_json::to_vec_pretty(plan)?),
+    };
+    write_json(&dir.join("manifest.json"), &manifest)?;
     let mut check = job.clone();
     check.out = dir.clone();
-    check.id = "checks".into();
+    check.id = "baseline".into();
     let mut checks = vec!["drc".into()];
-    if candidate.sch.is_some() {
+    if p.sch.is_some() {
         checks.extend(["erc".into(), "parity".into()]);
     }
-    let mut result=operate(&candidate,&check,engine,&checks,None,json!({"source_revision":p.revision,"operation":"review_candidate","additions":plan.additions.len()})).await?;
+    if repair_net.is_none() {
+        check_with_profile(p, &check, engine, &checks, profile).await?;
+    }
+    job.cancel.check()?;
+    check.id = "checks".into();
+    let options = RunOptions {
+        profile,
+        provenance: json!({"source_revision":p.revision,"operation":if repair_net.is_some(){"repair_open"}else{"review_candidate"},"repair_net":repair_net,"additions":plan.additions.len()}),
+        manifest_hash: Some(hash(serde_json::to_vec_pretty(&manifest)?)),
+    };
+    let mut result = run_operation(&candidate, &check, engine, &checks, None, options).await?;
+    let baseline = dir.join("baseline/report.json");
+    let diff = compare_reports(&baseline, &dir.join("checks/report.json"), None)?;
+    result.data["baseline_report"] = json!(baseline);
+    result.data["manifest"] = json!(dir.join("manifest.json"));
+    result.data["comparison"] = comparison_summary(&diff);
+    result.freshness = diff.freshness;
+    if repair_net.is_some() {
+        result.data["proposal"] = json!(plan);
+        if result.data["comparison"]["verified_fix"] != true && result.assessment == "passed" {
+            result.assessment = "blocked".into();
+        }
+    }
     result.data["candidate"] = json!(path);
     result.data["source_revision"] = json!(&p.revision);
     result.data["changes"] = json!(dir.join("changes.json"));
     result.data["source_unchanged"] = json!(p.fresh());
     if result.data["source_unchanged"] != true {
+        result.data["comparison"]["verified_fix"] = json!(false);
+        result.data["comparison"]["repair"] = Value::Null;
         result.freshness = Some("stale".into())
     }
     Ok(result)

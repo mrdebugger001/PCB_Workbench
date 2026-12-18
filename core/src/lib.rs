@@ -11,13 +11,23 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+mod model_binding;
+pub use model_binding::*;
+mod diagnostics;
+pub use diagnostics::*;
 mod board;
 pub use board::*;
 mod engine;
+mod graph;
+mod problems;
+pub use problems::Problem;
+mod lineage;
 mod operations;
 mod project;
+mod repair;
 mod sexp;
 mod simulation;
+pub mod twin;
 pub use engine::*;
 pub use operations::*;
 pub use project::*;

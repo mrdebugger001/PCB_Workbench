@@ -32,7 +32,7 @@ def initialize():
     request("notifications/initialized",{},True)
     tools=request("tools/list",{})["tools"]
     print(hello["protocolVersion"],[t["name"] for t in tools])
-    assert len(tools)==13 and all("outputSchema" in t and "inputSchema" in t for t in tools)
+    assert len(tools)>=13 and all("outputSchema" in t and "inputSchema" in t for t in tools)
     return tools
 def main():
     initialize()

@@ -133,6 +133,12 @@ impl App {
                     {
                         self.start(Task::Open(path))
                     }
+                    let agent_running = self.chat.busy();
+                    ui.toggle_value(
+                        &mut self.chat.open,
+                        if agent_running { "Agent •" } else { "Agent" },
+                    )
+                    .on_hover_text("Focus Agent   Ctrl+J");
                     if ui
                         .button("Commands")
                         .on_hover_text("Command palette  Ctrl+P")
@@ -204,10 +210,17 @@ impl App {
                         if layout { "Properties" } else { "Navigator" },
                     );
                     ui.toggle_value(&mut self.bottom, format!("Problems  {}", self.issues.len()));
-                    ui.toggle_value(
-                        &mut self.right,
-                        if layout { "Appearance" } else { "Inspector" },
-                    );
+                    let mut details = self.right && !self.chat.open;
+                    if ui
+                        .toggle_value(
+                            &mut details,
+                            if layout { "Appearance" } else { "Inspector" },
+                        )
+                        .clicked()
+                    {
+                        self.chat.open = false;
+                        self.right = details;
+                    }
                     if let Some(p) = self.p.clone() {
                         ui.separator();
                         ui.small(format!("Rev  {}", &p.revision[..10]))
@@ -282,6 +295,7 @@ impl App {
                 ui.separator();
                 let mut chosen = None;
                 ScrollArea::vertical().id_salt("findings").show(ui, |ui| {
+                    self.group_controls(ui);
                     if self.issues.is_empty() {
                         ui.weak(if self.p.is_none() {
                             "Open a project to inspect its saved design."
@@ -300,6 +314,15 @@ impl App {
                         ui.horizontal(|ui| {
                             ui.colored_label(color, title);
                             ui.monospace(strval(issue, "rule"));
+                            if ui.small_button("Explain").clicked() {
+                                self.chat.open = true;
+                                self.chat.text = format!(
+                                    "Explain this selected finding {}",
+                                    strval(issue, "rule")
+                                );
+                                self.chat.focus = true;
+                                chosen = Some(issue.clone());
+                            }
                             if ui.link(strval(issue, "message")).clicked() {
                                 chosen = Some(issue.clone())
                             }
@@ -552,14 +575,54 @@ impl App {
                         ctx.copy_text(v.to_string())
                     }
                     let reference = strval(&v, "reference");
-                    if !reference.is_empty() {
+                    if v["type"] == "expected_pad" {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            "Library projection · no board pad",
+                        );
+                        label(ui, "Source", strval(&v, "library"));
+                    }
+                    let number = strval(&v, "pin");
+                    if !reference.is_empty() && !number.is_empty() {
+                        if let [pin] = p.terminal_rows(reference, number, "pins")[..]
+                            && let Some(fp) = p.footprint_for_pin(pin)
+                        {
+                            if self.board
+                                && v["parent"] == fp["id"]
+                                && ui.button("Show schematic pin").clicked()
+                            {
+                                self.select(pin.clone());
+                            } else if !self.board && v["id"] == pin["id"] {
+                                for kind in ["pads", "expected_pads"] {
+                                    for pad in p.terminal_rows(reference, number, kind) {
+                                        if pad["parent"] == fp["id"]
+                                            && ui
+                                                .button(if kind == "pads" {
+                                                    "Show board pad"
+                                                } else {
+                                                    "Show expected location"
+                                                })
+                                                .clicked()
+                                        {
+                                            self.open_layout();
+                                            self.select(pad.clone());
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            ui.weak("No unique pin and footprint mapping.");
+                        }
+                    } else if !reference.is_empty() {
                         let other = if self.board {
                             "components"
                         } else {
                             "footprints"
                         };
-                        if let Some(row) =
-                            p.rows[other].iter().find(|r| r["reference"] == reference)
+                        let mut matches =
+                            p.rows[other].iter().filter(|r| r["reference"] == reference);
+                        if let Some(row) = matches.next()
+                            && matches.next().is_none()
                             && ui
                                 .button(if self.board {
                                     "Show in schematic"
@@ -568,7 +631,7 @@ impl App {
                                 })
                                 .clicked()
                         {
-                            self.select(row.clone())
+                            self.select(row.clone());
                         }
                     }
                     if let Some(nodes) = v["members"].as_array() {
@@ -577,9 +640,7 @@ impl App {
                             let name = strval(node, "reference");
                             let pin = strval(node, "pin");
                             if ui.link(format!("{name}  ·  Pin {pin}")).clicked()
-                                && let Some(row) = p.rows["pins"]
-                                    .iter()
-                                    .find(|r| r["reference"] == name && r["pin"] == pin)
+                                && let [row] = p.terminal_rows(name, pin, "pins")[..]
                             {
                                 self.select(row.clone())
                             }
@@ -632,6 +693,7 @@ impl App {
     pub fn panels(&mut self, ctx: &Context) {
         self.toolbar(ctx);
         self.bottom(ctx);
+        self.chat_panel(ctx);
         if let Some(p) = self.p.clone() {
             if self.left {
                 if self.is_layout() && self.layout.props {
@@ -640,7 +702,7 @@ impl App {
                     self.navigator(ctx, &p)
                 }
             }
-            if self.right {
+            if self.right && !self.chat.open {
                 if self.is_layout() {
                     self.appearance(ctx, &p)
                 } else {
@@ -708,6 +770,7 @@ impl App {
                     });
                 });
                 ui.separator();
+                self.overlay_controls(ui);
                 if self.is_layout() {
                     self.layout_canvas(ui, &p)
                 } else if self.canvas.drawing.is_some() {

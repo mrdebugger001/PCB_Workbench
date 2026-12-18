@@ -7,8 +7,6 @@ use rmcp::{
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
-use std::{collections::VecDeque, sync::Mutex};
-use tokio::sync::Semaphore;
 
 fn response(r: Result<Reply>) -> Result<Json<Reply>, String> {
     r.map(Json)
@@ -77,37 +75,57 @@ struct Measure {
 struct Candidate {
     path: PathBuf,
     plan: Proposal,
+    #[serde(default)]
+    profile: CheckProfile,
 }
 
-enum Task {
-    Candidate(Proposal),
-    Check(Vec<String>),
-    Export(Export),
-    Simulate(Simulation),
+#[derive(Debug, Deserialize, JsonSchema)]
+struct Repair {
+    path: PathBuf,
+    revision: String,
+    net: String,
+    #[serde(default)]
+    profile: CheckProfile,
 }
-#[derive(Clone)]
-struct Entry {
-    source: PathBuf,
-    job: Job,
-    reply: Reply,
+#[derive(Debug, Deserialize, JsonSchema)]
+struct Diagnose {
+    path: PathBuf,
+    revision: String,
+    profile: String,
 }
-type Jobs = Arc<Mutex<VecDeque<Entry>>>;
+#[derive(Debug, Deserialize, JsonSchema)]
+struct Explain {
+    path: PathBuf,
+    issue_key: String,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+struct Compare {
+    base: PathBuf,
+    candidate: PathBuf,
+}
 #[derive(Clone)]
 struct Server {
     root: PathBuf,
     base: Job,
     router: ToolRouter<Self>,
-    queue: Jobs,
-    capacity: usize,
-    slots: Arc<Semaphore>,
+    scheduler: Scheduler,
     current: Arc<tokio::sync::Mutex<Option<Arc<Project>>>>,
 }
 impl Server {
+    fn report_path(&self, path: &Path) -> Result<PathBuf> {
+        let file = inside(&self.base.out, path)?;
+        ensure!(
+            file.file_name().is_some_and(|f| f == "report.json"),
+            "unsupported_input: expected report.json"
+        );
+        Ok(file)
+    }
+
     async fn project(&self, path: &Path, revision: Option<&str>) -> Result<Arc<Project>> {
         let input = inside(&self.root, path)?;
         let p = resolve(&input)?;
         ensure!(p.starts_with(&self.root), "outside_root: invalid project");
-        let mut current = self.current.lock().await;
+        let current = self.current.lock().await;
         if let Some(cached) = current.as_ref()
             && cached.source == p
             && cached.missing.is_empty()
@@ -116,104 +134,73 @@ impl Server {
             cached.verify(revision)?;
             return Ok(cached.clone());
         }
+        drop(current);
         let loaded = Arc::new(tokio::task::spawn_blocking(move || Project::open(p)).await??);
+        let mut current = self.current.lock().await;
         loaded.verify(revision)?;
         *current = Some(loaded.clone());
         Ok(loaded)
     }
     fn lookup(&self, id: &str, cancel: bool) -> Result<Reply> {
-        let mut jobs = self.queue.lock().unwrap();
-        let e = jobs
-            .iter_mut()
-            .find(|x| x.job.id == id)
-            .context("job_not_found: see saved report after session restart")?;
-        if cancel {
-            e.job.cancel.stop()
-        }
-        let mut r = e.reply.clone();
-        let source = e.source.clone();
-        drop(jobs);
-        if r.freshness.as_deref() == Some("current") {
-            let revision = r.data["source_revision"].as_str().or(r.revision.as_deref());
-            if !inside(&self.root, &source)
-                .and_then(Project::open)
-                .is_ok_and(|p| Some(p.revision.as_str()) == revision)
-            {
-                r.freshness = Some("stale".into());
-            }
-            if let Some(path) = r.data["candidate"].as_str()
-                && !inside(&self.base.out, Path::new(path))
-                    .and_then(Project::open)
-                    .is_ok_and(|p| Some(p.revision) == r.revision)
-            {
-                r.freshness = Some("stale".into());
-            }
-        }
-        r.request_id = uid();
-        Ok(r)
+        lookup(&self.base.out, id, cancel, Some(&self.root))
     }
-    fn submit(&self, path: &Path, revision: String, task: Task) -> Result<Reply> {
+    fn submit(&self, path: &Path, revision: String, task: Tool) -> Result<Reply> {
         let path = inside(&self.root, path)?;
         let mut job = self.base.clone();
         job.id = uid();
         job.cancel = Cancel::default();
-        let mut reply = Reply::new(Some(&revision), json!({"job_id":job.id}));
-        reply.execution = "queued".into();
-        reply.freshness = None;
-        {
-            let mut q = self.queue.lock().unwrap();
-            let active = |x: &&Entry| matches!(x.reply.execution.as_str(), "queued" | "running");
-            ensure!(
-                q.iter().filter(active).count() < self.capacity,
-                "queue_full: retry later"
-            );
-            if q.len() >= 64
-                && let Some(i) = q.iter().position(|x| !active(&x))
-            {
-                q.remove(i);
-            }
-            q.push_back(Entry {
-                source: path.clone(),
-                job: job.clone(),
-                reply: reply.clone(),
-            });
-        }
-        let server = self.clone();
-        tokio::spawn(async move {
-            let update = |result: Option<Reply>| {
-                let mut q = server.queue.lock().unwrap();
-                if let Some(e) = q.iter_mut().find(|x| x.job.id == job.id) {
-                    if let Some(mut v) = result {
-                        v.data["job_id"] = json!(job.id);
-                        v.revision.get_or_insert(revision.clone());
-                        e.reply = v;
-                    } else {
-                        e.reply.execution = "running".into()
-                    }
-                }
-            };
-            let result:Result<Reply>=async{
-                let _slot=loop{
-                    job.cancel.check()?;
-                    tokio::select!{p=server.slots.acquire()=>break p?,_=tokio::time::sleep(Duration::from_millis(60))=>{}}
-                };
-                update(None);
-                let p=server.project(&path,Some(&revision)).await?;
-                job.cancel.check()?;
-                match task{
-                    Task::Candidate(plan)=>review(&p,&plan,&job,&Engine::detect().await?).await,
-                    Task::Simulate(s)=>simulate(&p,&s,&job).await,
-                    Task::Check(c)=>operate(&p,&job,&Engine::detect().await?,&c,None,Value::Null).await,
-                    Task::Export(x)=>operate(&p,&job,&Engine::detect().await?,&[],Some(&x),Value::Null).await,
-                }
-            }.await;
-            update(Some(result.unwrap_or_else(|e| Reply::error(&e))));
-        });
-        Ok(reply)
+        Ok(self
+            .scheduler
+            .submit(job, path, revision, Some(self.root.clone()), task)?
+            .queued)
     }
 }
 #[tool_router(router=router)]
 impl Server {
+    #[tool(
+        description = "Check a single straight open-connection repair in a separate copy. Missing pads block routing. Poll get_job for comparison and coverage."
+    )]
+    async fn repair_open(&self, Parameters(a): Parameters<Repair>) -> Result<Json<Reply>, String> {
+        response(self.submit(
+            &a.path,
+            a.revision,
+            Tool::Repair {
+                net: a.net,
+                profile: a.profile,
+            },
+        ))
+    }
+    #[tool(
+        description = "Queue project or strict diagnosis. Strict refills zones, reports all track errors and exposes ignored coverage."
+    )]
+    async fn diagnose(&self, Parameters(a): Parameters<Diagnose>) -> Result<Json<Reply>, String> {
+        response(
+            a.profile
+                .parse()
+                .and_then(|p| self.submit(&a.path, a.revision, Tool::diagnose(p))),
+        )
+    }
+    #[tool(description = "Explain a saved issue using its evidence key and report path")]
+    async fn explain_issue(
+        &self,
+        Parameters(a): Parameters<Explain>,
+    ) -> Result<Json<Reply>, String> {
+        response(
+            self.report_path(&a.path)
+                .and_then(|p| explain_issue(&p, &a.issue_key, Some(&self.root))),
+        )
+    }
+    #[tool(description = "Compare saved reports by rule and native object identities")]
+    async fn compare_reports(
+        &self,
+        Parameters(a): Parameters<Compare>,
+    ) -> Result<Json<Reply>, String> {
+        response((|| {
+            let base = self.report_path(&a.base)?;
+            let b = self.report_path(&a.candidate)?;
+            compare_reports(&base, &b, Some(&self.root))
+        })())
+    }
     #[tool(description = "Probe installed engine versions, formats and limits")]
     async fn capabilities(&self) -> Result<Json<Reply>, String> {
         response(Ok(Reply::new(None, doctor().await)))
@@ -236,7 +223,7 @@ impl Server {
             async {
                 let p = self.project(&a.path, a.revision.as_deref()).await?;
                 let _slot = if a.kind == "nets" {
-                    Some(self.slots.acquire().await?)
+                    Some(self.scheduler.engine_slot().await?)
                 } else {
                     None
                 };
@@ -251,7 +238,7 @@ impl Server {
             async {
                 let p = self.project(&a.path, a.revision.as_deref()).await?;
                 let _slot = if a.id.starts_with("logical:") {
-                    Some(self.slots.acquire().await?)
+                    Some(self.scheduler.engine_slot().await?)
                 } else {
                     None
                 };
@@ -288,17 +275,42 @@ impl Server {
         )
     }
     #[tool(
-        description = "Create a separate project copy under output, add tracks, through vias, text or drawings in nm, and run checks. Original stays unchanged. Poll get_job. Result revision is the candidate."
+        description = "Create a separate project copy under output, add tracks, through vias, text or drawings in nm, and check both revisions with profile project (default) or strict. Original stays unchanged. Poll get_job. Result revision is the candidate."
     )]
     async fn review_candidate(
         &self,
         Parameters(a): Parameters<Candidate>,
     ) -> Result<Json<Reply>, String> {
-        response(self.submit(&a.path, a.plan.revision.clone(), Task::Candidate(a.plan)))
+        response(
+            async {
+                let plan = if a.plan.revision == twin::TEMPLATE {
+                    let p = self.project(&a.path, None).await?;
+                    twin::plan(&p, a.plan)?
+                } else {
+                    a.plan
+                };
+                self.submit(
+                    &a.path,
+                    plan.revision.clone(),
+                    Tool::Candidate {
+                        plan,
+                        profile: a.profile,
+                    },
+                )
+            }
+            .await,
+        )
     }
     #[tool(description = "Queue erc, drc or parity against an expected revision")]
     async fn run_checks(&self, Parameters(a): Parameters<Checks>) -> Result<Json<Reply>, String> {
-        response(self.submit(&a.path, a.revision, Task::Check(a.checks)))
+        response(self.submit(
+            &a.path,
+            a.revision,
+            Tool::Checks {
+                checks: a.checks,
+                profile: CheckProfile::Project,
+            },
+        ))
     }
     #[tool(
         description = "Queue netlist, bom, schematic, board, gerbers, drill or manufacturing export"
@@ -307,26 +319,36 @@ impl Server {
         &self,
         Parameters(a): Parameters<Artifact>,
     ) -> Result<Json<Reply>, String> {
-        response(self.submit(&a.path, a.revision, Task::Export(a.export)))
+        response(self.submit(
+            &a.path,
+            a.revision,
+            Tool::Export {
+                export: a.export,
+                profile: CheckProfile::Project,
+            },
+        ))
     }
     #[tool(description = "Run a declarative ideal-primitive ngspice deck from this project")]
     async fn simulate(&self, Parameters(a): Parameters<Sim>) -> Result<Json<Reply>, String> {
-        response(self.submit(&a.path, a.spec.revision.clone(), Task::Simulate(a.spec)))
+        response(
+            async {
+                let spec = if a.spec.revision == twin::TEMPLATE {
+                    let p = self.project(&a.path, None).await?;
+                    twin::spec(&p, a.spec)?
+                } else {
+                    a.spec
+                };
+                self.submit(&a.path, spec.revision.clone(), Tool::Simulate { spec })
+            }
+            .await,
+        )
     }
     #[tool(description = "Read a report.json under the configured output root")]
     async fn get_report(&self, Parameters(a): Parameters<Report>) -> Result<Json<Reply>, String> {
-        response(inside(&self.base.out, &a.path).and_then(|p| {
-            ensure!(
-                p.file_name().is_some_and(|f| f == "report.json"),
-                "unsupported_input: expected report.json"
-            );
-            let allowed = if p.ends_with("checks/report.json") {
-                &self.base.out
-            } else {
-                &self.root
-            };
-            read_report(&p, &a.page.unwrap_or_default(), Some(allowed))
-        }))
+        response(
+            self.report_path(&a.path)
+                .and_then(|p| read_report(&p, &a.page.unwrap_or_default(), Some(&self.root))),
+        )
     }
     #[tool(description = "Read queued or completed job status and artifact references")]
     async fn get_job(&self, Parameters(a): Parameters<JobId>) -> Result<Json<Reply>, String> {
@@ -359,20 +381,11 @@ pub async fn serve(root: &Path, mut job: Job, jobs: usize, capacity: usize) -> R
         root,
         base: job,
         router: Server::router(),
-        queue: Default::default(),
-        capacity,
-        slots: Arc::new(Semaphore::new(jobs)),
+        scheduler: Scheduler::new(jobs, capacity),
         current: Default::default(),
     };
     let service = server.clone().serve(rmcp::transport::stdio()).await?;
     tokio::select! {r=service.waiting()=>{r?;},_=tokio::signal::ctrl_c()=>{}}
-    for e in server.queue.lock().unwrap().iter() {
-        e.job.cancel.stop()
-    }
-    let _ = tokio::time::timeout(
-        Duration::from_secs(2),
-        server.slots.acquire_many(jobs as u32),
-    )
-    .await;
+    let _ = tokio::time::timeout(Duration::from_secs(3), server.scheduler.shutdown()).await;
     Ok(())
 }

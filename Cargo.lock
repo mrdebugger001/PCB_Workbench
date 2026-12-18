@@ -4609,6 +4609,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
+name = "workbench-agent"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "tokio",
+ "workbench-core",
+ "workbench-runtime",
+]
+
+[[package]]
 name = "workbench-cli"
 version = "0.1.0"
 dependencies = [
@@ -4624,6 +4636,7 @@ dependencies = [
  "tracing-subscriber",
  "walkdir",
  "workbench-core",
+ "workbench-runtime",
 ]
 
 [[package]]
@@ -4646,6 +4659,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "workbench-runtime"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dunce",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "workbench-core",
+]
+
+[[package]]
 name = "workbench-ui"
 version = "0.1.0"
 dependencies = [
@@ -4656,7 +4682,9 @@ dependencies = [
  "rfd",
  "serde_json",
  "tokio",
+ "workbench-agent",
  "workbench-core",
+ "workbench-runtime",
 ]
 
 [[package]]

@@ -34,11 +34,17 @@ pub struct Simulation {
     pub expected_last_v: BTreeMap<String, [f64; 2]>,
     #[serde(default)]
     pub models: Vec<PathBuf>,
+    /// Optional deck element to exact schematic component ID. Validates values only.
+    #[serde(default)]
+    pub component_bindings: BTreeMap<String, String>,
+    /// Voltage envelope over all recorded samples.
+    #[serde(default)]
+    pub expected_range_v: BTreeMap<String, [f64; 2]>,
 }
 fn identifier(s: &str) -> bool {
     !s.is_empty() && s.len() <= 48 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
-fn number(s: &str) -> Result<f64> {
+pub(crate) fn number(s: &str) -> Result<f64> {
     let n = s
         .parse::<f64>()
         .context("unsupported_input: use finite SI values, e.g. 1e-6")?;
@@ -119,9 +125,13 @@ impl Simulation {
                     .all(|s| s != "0" && nodes.contains(s.as_str())),
             "unsupported_input: observe 1-8 known voltage nodes"
         );
-        for (signal, [lo, hi]) in &self.expected_last_v {
+        for (signal, [lo, hi]) in self
+            .expected_last_v
+            .iter()
+            .chain(self.expected_range_v.iter())
+        {
             ensure!(
-                self.observe.contains(signal) && lo <= hi,
+                self.observe.contains(signal) && lo.is_finite() && hi.is_finite() && lo <= hi,
                 "unsupported_input: invalid assertion"
             )
         }
@@ -229,12 +239,16 @@ impl Simulation {
                 .expected_last_v
                 .get(s)
                 .map(|[lo, hi]| *lo <= last && last <= *hi);
-            passes &= ok != Some(false);
-            signals.insert(s,json!({"min_v":v.iter().copied().fold(f64::INFINITY,f64::min),"max_v":v.iter().copied().fold(f64::NEG_INFINITY,f64::max),"last_v":last,"within_range":ok}));
+            let envelope = self
+                .expected_range_v
+                .get(s)
+                .map(|[lo, hi]| v.iter().all(|x| lo <= x && x <= hi));
+            passes &= ok != Some(false) && envelope != Some(false);
+            signals.insert(s,json!({"min_v":v.iter().copied().fold(f64::INFINITY,f64::min),"max_v":v.iter().copied().fold(f64::NEG_INFINITY,f64::max),"last_v":last,"within_range":ok,"all_samples_within_range":envelope}));
         }
         Ok((
             json!({"samples":n,"signals":signals,"ac_values":"magnitude in volts"}),
-            if self.expected_last_v.is_empty() {
+            if self.expected_last_v.is_empty() && self.expected_range_v.is_empty() {
                 "not_run"
             } else if passes {
                 "passed"
@@ -269,6 +283,8 @@ pub async fn simulate(p: &Project, spec: &Simulation, job: &Job) -> Result<Reply
         body.push_str(&read(model)?)
     }
     let deck = spec.generate(&body)?;
+    verify_component_values(p, spec, &body)?;
+    let input_hash = hash(&body);
     let engine = locate(true).context("missing_engine: set NGSPICE to the console executable")?;
     let dir = job.folder()?;
     fs::write(dir.join("analysis.cir"), &deck)?;
@@ -311,10 +327,15 @@ pub async fn simulate(p: &Project, spec: &Simulation, job: &Job) -> Result<Reply
     let (stats, assessment) = spec.measure(std::str::from_utf8(&raw)?)?;
     let mut reply = Reply::new(
         Some(&p.revision),
-        json!({"job":job.id,"dir":dir,"engine":engine,"engine_hash":hash_file(&engine)?,"input_hash":hash(body),"artifacts":artifacts(&dir)?,"measurements":stats,"scope":"Only stated voltage assertions on supplied primitive models. No schematic equivalence claim."}),
+        json!({"job":job.id,"dir":dir,"engine":engine,"engine_hash":hash_file(&engine)?,"input_hash":input_hash,"validated_component_values":spec.component_bindings,"artifacts":artifacts(&dir)?,"measurements":stats,"scope":"model_only","design_verified":false,"binding":"unverified","limitations":["Only supplied primitive model assertions were checked. Schematic equivalence and physical operation are unverified."]}),
     );
     reply.assessment = assessment.into();
-    if !p.fresh() {
+    let mut latest = read(&spec.deck)?;
+    for model in &spec.models {
+        latest.push('\n');
+        latest.push_str(&read(model)?);
+    }
+    if !p.fresh() || hash(latest) != input_hash {
         reply.freshness = Some("stale".into())
     }
     write_json(&dir.join("simulation.json"), &reply)?;
@@ -334,6 +355,8 @@ mod tests {
             parameters: BTreeMap::new(),
             expected_last_v: BTreeMap::new(),
             models: vec![],
+            component_bindings: BTreeMap::new(),
+            expected_range_v: BTreeMap::new(),
         };
         for line in [
             ".control",
@@ -347,5 +370,19 @@ mod tests {
             assert!(s.generate(line).is_err())
         }
         assert!(s.generate("V1 a 0 1").is_ok());
+    }
+}
+
+#[cfg(test)]
+mod envelope_tests {
+    use super::*;
+    #[test]
+    fn detects_peak_even_when_last_sample_passes() {
+        let s: Simulation=serde_json::from_value(json!({"revision":"test","deck":"x.cir","analysis":{"kind":"op"},"pin_map":{},"observe":["out"],"expected_last_v":{"out":[2.4,2.6]},"expected_range_v":{"out":[0.0,3.0]}})).unwrap();
+        let raw = "Title: test\nFlags: real\nNo. Variables: 1\nNo. Points: 2\nVariables:\n0 v(out) voltage\nValues:\n0 4.5\n1 2.5\n";
+        let (v, status) = s.measure(raw).unwrap();
+        assert_eq!(status, "violated");
+        assert_eq!(v["signals"]["out"]["within_range"], true);
+        assert_eq!(v["signals"]["out"]["all_samples_within_range"], false);
     }
 }
